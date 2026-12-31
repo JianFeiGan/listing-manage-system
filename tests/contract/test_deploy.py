@@ -107,3 +107,13 @@ def test_nginx_overwrites_x_forwarded_for() -> None:
     # 覆盖而非追加 X-Forwarded-For，防止客户端伪造前置地址
     assert "proxy_set_header X-Forwarded-For $remote_addr;" in text
     assert "$proxy_add_x_forwarded_for" not in text
+
+
+def test_compose_header_documents_infra_env_location_and_app_user_note() -> None:
+    text = (ROOT / "infra" / "docker-compose.yml").read_text(encoding="utf-8")
+    header = "\n".join(line for line in text.splitlines() if line.startswith("#"))
+    # Compose v2 默认读取 compose 文件同目录的 .env（infra/.env），注释必须给出正确位置
+    assert "infra/.env" in header
+    # APP_DB_PASSWORD 与 init.sql 硬编码口令需同步修改
+    assert "APP_DB_PASSWORD" in header
+    assert "init.sql" in header

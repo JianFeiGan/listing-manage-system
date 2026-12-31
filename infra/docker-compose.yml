@@ -1,6 +1,12 @@
 # 本地开发/调试部署脚手架，严禁直接用于生产。
-# 启动前必须在仓库根目录准备 .env（已被 .gitignore 忽略，禁止提交仓库），至少定义：
-#   POSTGRES_PASSWORD、RABBITMQ_PASSWORD、JWT_SECRET（建议同时定义 APP_DB_PASSWORD 覆盖 app_user 的 dev 默认口令）。
+# 启动前准备 infra/.env（compose 文件同目录；根 .gitignore 的 .env 规则同样忽略它，禁止提交仓库），至少定义：
+#   POSTGRES_PASSWORD、RABBITMQ_PASSWORD、JWT_SECRET。
+# 有效调用（在仓库根目录执行）：docker compose -f infra/docker-compose.yml config
+#   —— Compose v2 默认只读取 compose 文件所在目录的 infra/.env，不会自动读取仓库根目录的 .env；
+#   若 .env 放在仓库根目录，需显式指定：docker compose --env-file .env -f infra/docker-compose.yml config。
+# APP_DB_PASSWORD 可覆盖 app 服务连接口令（compose 的 DATABASE_URL 默认 app_user_dev），
+#   但 infra/postgres/init.sql 中硬编码了 app_user 的 dev 默认口令：修改 APP_DB_PASSWORD 时必须同步修改
+#   infra/postgres/init.sql，且 init.sql 仅在数据卷首次初始化时执行，已初始化的数据卷需手工同步角色口令。
 # 上述必填变量未设置时 docker compose 会直接报错退出（:? 必填语法，不存在静默默认值）。
 # 数据库/缓存/MQ 端口仅绑定 127.0.0.1，不对外暴露；nginx 是唯一对外入口（80）。
 # 迁移使用 admin（POSTGRES_USER）执行；app 服务运行连接使用受限角色 app_user（enforce_rls_role 默认校验）。
