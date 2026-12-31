@@ -52,3 +52,8 @@
 ## 服务内分层
 
 `api → application → domain → infrastructure`
+
+## 部署
+
+- nginx + 服务进程（systemd 或 Docker Compose）；不上 Kubernetes、服务编排、容灾
+- nginx：`/api/` → gateway；静态资源 → web 构建产物

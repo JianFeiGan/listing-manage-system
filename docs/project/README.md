@@ -11,4 +11,8 @@
 ## 当前文档
 
 - 设计文档：`docs/superpowers/specs/2026-12-31-listing-manage-system-design.md`
+- 架构详细设计：`docs/superpowers/specs/2026-12-31-architecture-detailed.md`
+- 原型设计：`docs/superpowers/specs/2026-12-31-prototype.md`（HTML：`docs/superpowers/prototypes/index.html`）
+- 实施计划：`docs/superpowers/plans/2026-12-31-m0-engineering-foundation.md`
 - 规范：`docs/standards/README.md`
+- 评审与调研：`docs/project/reviews/`
