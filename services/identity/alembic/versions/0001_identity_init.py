@@ -18,6 +18,8 @@ depends_on = None
 
 SCHEMA = "identity"
 
+_RLS_TABLES = ("tenant_member", "role", "role_permission", "member_role", "audit_log")
+
 _PERMISSIONS = [
     ("tenant:manage", "管理租户", "开通、禁用租户"),
     ("user:manage", "管理用户", "创建用户、维护成员"),
@@ -116,13 +118,16 @@ def upgrade() -> None:
         sa.UniqueConstraint(
             "tenant_id", "user_id", name="uq_tenant_member_tenant_user"
         ),
+        sa.UniqueConstraint(
+            "tenant_id", "id", name="uq_tenant_member_tenant_id_id"
+        ),
         schema=SCHEMA,
     )
     op.create_index(
-        "ix_tenant_member_tenant_id", "tenant_member", ["tenant_id"], schema=SCHEMA
+        "ix_identity_tenant_member_tenant_id", "tenant_member", ["tenant_id"], schema=SCHEMA
     )
     op.create_index(
-        "ix_tenant_member_user_id", "tenant_member", ["user_id"], schema=SCHEMA
+        "ix_identity_tenant_member_user_id", "tenant_member", ["user_id"], schema=SCHEMA
     )
 
     op.create_table(
@@ -145,29 +150,56 @@ def upgrade() -> None:
         sa.ForeignKeyConstraint(["tenant_id"], [f"{SCHEMA}.tenant.id"]),
         sa.PrimaryKeyConstraint("id"),
         sa.UniqueConstraint("tenant_id", "code", name="uq_role_tenant_code"),
+        sa.UniqueConstraint("tenant_id", "id", name="uq_role_tenant_id_id"),
         schema=SCHEMA,
     )
-    op.create_index("ix_role_tenant_id", "role", ["tenant_id"], schema=SCHEMA)
+    op.create_index("ix_identity_role_tenant_id", "role", ["tenant_id"], schema=SCHEMA)
 
     op.create_table(
         "role_permission",
+        sa.Column("tenant_id", sa.Uuid(), nullable=False),
         sa.Column("role_id", sa.Uuid(), nullable=False),
         sa.Column("permission_code", sa.String(length=100), nullable=False),
         sa.ForeignKeyConstraint(
+            ["tenant_id", "role_id"],
+            [f"{SCHEMA}.role.tenant_id", f"{SCHEMA}.role.id"],
+            name="fk_role_permission_role",
+        ),
+        sa.ForeignKeyConstraint(
             ["permission_code"], [f"{SCHEMA}.permission.code"]
         ),
-        sa.ForeignKeyConstraint(["role_id"], [f"{SCHEMA}.role.id"]),
         sa.PrimaryKeyConstraint("role_id", "permission_code"),
+        schema=SCHEMA,
+    )
+    op.create_index(
+        "ix_identity_role_permission_tenant_id",
+        "role_permission",
+        ["tenant_id"],
         schema=SCHEMA,
     )
 
     op.create_table(
         "member_role",
+        sa.Column("tenant_id", sa.Uuid(), nullable=False),
         sa.Column("member_id", sa.Uuid(), nullable=False),
         sa.Column("role_id", sa.Uuid(), nullable=False),
-        sa.ForeignKeyConstraint(["member_id"], [f"{SCHEMA}.tenant_member.id"]),
-        sa.ForeignKeyConstraint(["role_id"], [f"{SCHEMA}.role.id"]),
+        sa.ForeignKeyConstraint(
+            ["tenant_id", "member_id"],
+            [f"{SCHEMA}.tenant_member.tenant_id", f"{SCHEMA}.tenant_member.id"],
+            name="fk_member_role_member",
+        ),
+        sa.ForeignKeyConstraint(
+            ["tenant_id", "role_id"],
+            [f"{SCHEMA}.role.tenant_id", f"{SCHEMA}.role.id"],
+            name="fk_member_role_role",
+        ),
         sa.PrimaryKeyConstraint("member_id", "role_id"),
+        schema=SCHEMA,
+    )
+    op.create_index(
+        "ix_identity_member_role_tenant_id",
+        "member_role",
+        ["tenant_id"],
         schema=SCHEMA,
     )
 
@@ -199,7 +231,9 @@ def upgrade() -> None:
         sa.PrimaryKeyConstraint("id"),
         schema=SCHEMA,
     )
-    op.create_index("ix_audit_log_tenant_id", "audit_log", ["tenant_id"], schema=SCHEMA)
+    op.create_index(
+        "ix_identity_audit_log_tenant_id", "audit_log", ["tenant_id"], schema=SCHEMA
+    )
 
     op.create_table(
         "platform_admin",
@@ -221,6 +255,40 @@ def upgrade() -> None:
         sa.PrimaryKeyConstraint("id"),
         sa.UniqueConstraint("email", name="uq_platform_admin_email"),
         schema=SCHEMA,
+    )
+
+    # 邮箱唯一性不区分大小写
+    op.execute(
+        f'CREATE UNIQUE INDEX ix_user_email_lower ON {SCHEMA}."user" (lower(email))'
+    )
+    op.execute(
+        'CREATE UNIQUE INDEX ix_platform_admin_email_lower '
+        'ON identity."platform_admin" (lower(email))'
+    )
+
+    # 租户隔离：ENABLE + FORCE RLS；未设租户上下文时 current_setting 返回 NULL → 0 行（fail-closed）
+    for table in _RLS_TABLES:
+        op.execute(f"ALTER TABLE {SCHEMA}.{table} ENABLE ROW LEVEL SECURITY")
+        op.execute(f"ALTER TABLE {SCHEMA}.{table} FORCE ROW LEVEL SECURITY")
+        op.execute(
+            f"CREATE POLICY tenant_isolation ON {SCHEMA}.{table} "
+            "USING (tenant_id = current_setting('app.tenant_id', true)::uuid)"
+        )
+
+    # 审计日志 append-only：禁止 UPDATE / DELETE
+    op.execute(
+        f"""
+        CREATE FUNCTION {SCHEMA}.audit_log_no_update() RETURNS trigger AS $$
+        BEGIN
+            RAISE EXCEPTION 'audit_log is append-only';
+        END;
+        $$ LANGUAGE plpgsql
+        """
+    )
+    op.execute(
+        f"CREATE TRIGGER audit_log_no_update BEFORE UPDATE OR DELETE "
+        f"ON {SCHEMA}.audit_log FOR EACH ROW "
+        f"EXECUTE FUNCTION {SCHEMA}.audit_log_no_update()"
     )
 
     permission_table = sa.table(
@@ -252,4 +320,5 @@ def downgrade() -> None:
         "tenant",
     ):
         op.drop_table(table, schema=SCHEMA)
+    op.execute(f"DROP FUNCTION IF EXISTS {SCHEMA}.audit_log_no_update()")
     op.execute(f"DROP SCHEMA IF EXISTS {SCHEMA}")

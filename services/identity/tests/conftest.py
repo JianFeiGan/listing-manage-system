@@ -6,6 +6,7 @@ import pytest
 from alembic import command
 from alembic.config import Config
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.pool import NullPool
 from testcontainers.community.postgres import PostgresContainer
 
 IDENTITY_DIR = Path(__file__).resolve().parents[1]
@@ -43,5 +44,6 @@ def migrated_db(pg_url: str) -> Iterator[str]:
 
 @pytest.fixture(scope="session")
 def session_factory(migrated_db: str) -> async_sessionmaker[AsyncSession]:
-    engine = create_async_engine(migrated_db)
+    # 每个测试使用独立事件循环，NullPool 避免跨 loop 复用 asyncpg 连接
+    engine = create_async_engine(migrated_db, poolclass=NullPool)
     return async_sessionmaker(engine, expire_on_commit=False)
