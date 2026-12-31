@@ -329,7 +329,8 @@ CREATE POLICY tenant_isolation ON <schema>.<table>
 - 事务开始：`SELECT set_config('app.tenant_id', :tenant_id, true)`（`shared.db.set_tenant`）。
 - 全局表（tenant、user、platform_admin、permission）不启用 RLS；跨租户控制面走 platform 身份。
 - 连接角色：应用连接用受限角色 `app_user`（非 superuser、非表 owner、无 BYPASSRLS，只授 DML）；迁移用 owner 角色；`FORCE ROW LEVEL SECURITY` 让 owner 也受策略约束。
-- `db.assert_rls_role(session)`：校验 `pg_roles.rolsuper / rolbypassrls`，可绕过 RLS 的角色直接报错（失败显形）。
+- `db.create_engine(database_url, *, enforce_rls_role=True)`：连接时强制校验 `(rolsuper OR rolbypassrls) AND pg_has_role(session_user, r.oid, 'MEMBER')`，命中即 RuntimeError；admin / 迁移连接传 `enforce_rls_role=False`。
+- `db.assert_rls_role(session)`：同一 membership 查询（session_user），可绕过 RLS 的角色直接报错（失败显形）。
 - 测试：用受限角色通过 `create_engine → create_session_factory → set_tenant` 同一路径验证（不再手工 `SET ROLE`）。
 
 ## 4. 接口契约
