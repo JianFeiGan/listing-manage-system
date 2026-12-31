@@ -32,3 +32,24 @@ async def set_tenant(session: AsyncSession, tenant_id: UUID) -> None:
         text("SELECT set_config('app.tenant_id', :tid, true)"),
         {"tid": str(tenant_id)},
     )
+
+
+async def assert_rls_role(session: AsyncSession) -> None:
+    """校验当前数据库角色无法绕过 RLS（非超级用户、无 BYPASSRLS）。"""
+    row = (
+        await session.execute(
+            text(
+                "SELECT current_user AS role, rolsuper, rolbypassrls "
+                "FROM pg_roles WHERE rolname = current_user"
+            )
+        )
+    ).one()
+    reasons: list[str] = []
+    if row.rolsuper:
+        reasons.append("superuser")
+    if row.rolbypassrls:
+        reasons.append("BYPASSRLS")
+    if reasons:
+        raise RuntimeError(
+            f"数据库角色 {row.role} 可绕过 RLS（{', '.join(reasons)}），请使用受限角色连接"
+        )
