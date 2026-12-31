@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from datetime import datetime
+from typing import Any
 from uuid import UUID
 
 from pydantic import BaseModel, Field
@@ -55,3 +57,55 @@ class MeResponse(BaseModel):
     name: str
     roles: list[str]
     permissions: list[str]
+
+
+class RoleCreateRequest(BaseModel):
+    code: str = Field(min_length=1, max_length=100)
+    name: str = Field(min_length=1, max_length=200)
+    permissions: list[str] = Field(default_factory=list)
+
+
+class RoleResponse(BaseModel):
+    id: UUID
+    code: str
+    name: str
+    permissions: list[str]
+
+
+class MemberCreateRequest(BaseModel):
+    email: str
+    name: str = Field(min_length=1, max_length=200)
+    password: str = Field(min_length=1)
+
+
+class MemberResponse(BaseModel):
+    user_id: UUID
+    email: str
+    name: str
+
+
+class MemberRolesUpdateRequest(BaseModel):
+    role_codes: list[str] = Field(default_factory=list)
+
+
+class MemberRolesResponse(BaseModel):
+    user_id: UUID
+    role_codes: list[str]
+
+
+class AuditLogItem(BaseModel):
+    id: UUID
+    tenant_id: UUID
+    actor_id: UUID | None
+    action: str
+    resource_type: str
+    resource_id: UUID | None
+    detail: dict[str, Any]
+    created_at: datetime
+
+
+class AuditLogListResponse(BaseModel):
+    items: list[AuditLogItem]
+    total: int
+    page: int
+    page_size: int

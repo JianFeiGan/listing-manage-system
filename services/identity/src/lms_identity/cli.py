@@ -15,7 +15,7 @@ from lms_identity.security import hash_password
 
 async def create_platform_admin(*, email: str, password: str, name: str) -> str:
     settings = BaseServiceSettings()  # type: ignore[call-arg]
-    engine = create_engine(settings.database_url, enforce_rls_role=False)
+    engine = create_engine(settings.database_url)
     try:
         factory = create_session_factory(engine)
         async with factory() as session:

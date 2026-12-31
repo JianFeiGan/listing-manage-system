@@ -6,9 +6,9 @@ from uuid import UUID
 
 from fastapi import Request
 from lms_shared.config import BaseServiceSettings
-from lms_shared.db import create_engine, create_session_factory
-from lms_shared.errors import ConflictError, UnauthenticatedError
-from sqlalchemy import and_, func, select
+from lms_shared.db import create_engine, create_session_factory, set_tenant
+from lms_shared.errors import ConflictError, NotFoundError, UnauthenticatedError
+from sqlalchemy import and_, delete, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from starlette.datastructures import State
@@ -16,6 +16,7 @@ from starlette.datastructures import State
 from lms_identity.models import (
     AuditLog,
     MemberRole,
+    Permission,
     PlatformAdmin,
     Role,
     RolePermission,
@@ -42,7 +43,7 @@ def _session_factory_for(state: State) -> async_sessionmaker[AsyncSession]:
     factory: async_sessionmaker[AsyncSession] | None = getattr(state, "session_factory", None)
     if factory is None:
         settings = BaseServiceSettings()  # type: ignore[call-arg]
-        engine = create_engine(settings.database_url, enforce_rls_role=False)
+        engine = create_engine(settings.database_url)
         state.engine = engine
         factory = create_session_factory(engine)
         state.session_factory = factory
@@ -146,6 +147,7 @@ async def create_tenant(
     tenant = Tenant(name=tenant_name, slug=tenant_slug)
     session.add(tenant)
     await session.flush()
+    await set_tenant(session, tenant.id)
 
     user = User(
         email=admin_email,
@@ -196,19 +198,29 @@ async def login(
     tenant = (
         await session.execute(select(Tenant).where(Tenant.slug == tenant_slug))
     ).scalar_one_or_none()
+    if tenant is None:
+        raise UnauthenticatedError("邮箱、密码或租户错误")
+    await set_tenant(session, tenant.id)
     user = (
         await session.execute(select(User).where(func.lower(User.email) == email.lower()))
     ).scalar_one_or_none()
-    if (
-        tenant is None
-        or user is None
-        or not verify_password(password, user.password_hash)
-    ):
+    if user is None or not verify_password(password, user.password_hash):
         raise UnauthenticatedError("邮箱、密码或租户错误")
     access = await _load_member_access(session, tenant_id=tenant.id, user_id=user.id)
     if access is None:
         raise UnauthenticatedError("邮箱、密码或租户错误")
     roles, permissions = access
+    session.add(
+        AuditLog(
+            tenant_id=tenant.id,
+            actor_id=user.id,
+            action="auth.login",
+            resource_type="user",
+            resource_id=user.id,
+            detail={"email": user.email},
+        )
+    )
+    await session.commit()
     return TenantLoginResult(user=user, tenant=tenant, roles=roles, permissions=permissions)
 
 
@@ -218,6 +230,7 @@ async def issue_access_token(
     user = await session.get(User, user_id)
     if user is None:
         raise UnauthenticatedError("用户不存在")
+    await set_tenant(session, tenant_id)
     access = await _load_member_access(session, tenant_id=tenant_id, user_id=user_id)
     if access is None:
         raise UnauthenticatedError("用户不属于该租户")
@@ -233,6 +246,7 @@ async def get_me(
     user = await session.get(User, user_id)
     if user is None:
         raise UnauthenticatedError("用户不存在")
+    await set_tenant(session, tenant_id)
     access = await _load_member_access(session, tenant_id=tenant_id, user_id=user_id)
     if access is None:
         raise UnauthenticatedError("用户不属于该租户")
@@ -245,3 +259,202 @@ async def get_me(
         roles=roles,
         permissions=permissions,
     )
+
+
+async def create_role(
+    session: AsyncSession,
+    *,
+    tenant_id: UUID,
+    actor_id: UUID,
+    code: str,
+    name: str,
+    permissions: list[str],
+) -> tuple[Role, list[str]]:
+    await set_tenant(session, tenant_id)
+    existing = (
+        await session.execute(
+            select(Role.id).where(Role.tenant_id == tenant_id, Role.code == code)
+        )
+    ).scalar_one_or_none()
+    if existing is not None:
+        raise ConflictError("角色 code 已存在")
+    codes = sorted(set(permissions))
+    if codes:
+        found = set(
+            (
+                await session.execute(
+                    select(Permission.code).where(Permission.code.in_(codes))
+                )
+            )
+            .scalars()
+            .all()
+        )
+        missing = [item for item in codes if item not in found]
+        if missing:
+            raise NotFoundError(f"权限码不存在: {', '.join(missing)}")
+
+    role = Role(tenant_id=tenant_id, code=code, name=name)
+    session.add(role)
+    await session.flush()
+    session.add_all(
+        [
+            RolePermission(tenant_id=tenant_id, role_id=role.id, permission_code=item)
+            for item in codes
+        ]
+    )
+    session.add(
+        AuditLog(
+            tenant_id=tenant_id,
+            actor_id=actor_id,
+            action="role.created",
+            resource_type="role",
+            resource_id=role.id,
+            detail={"code": code, "permissions": codes},
+        )
+    )
+    try:
+        await session.commit()
+    except IntegrityError as exc:
+        await session.rollback()
+        raise ConflictError("角色已存在") from exc
+    return role, codes
+
+
+async def create_member(
+    session: AsyncSession,
+    *,
+    tenant_id: UUID,
+    actor_id: UUID,
+    email: str,
+    name: str,
+    password: str,
+) -> User:
+    await set_tenant(session, tenant_id)
+    user = (
+        await session.execute(select(User).where(func.lower(User.email) == email.lower()))
+    ).scalar_one_or_none()
+    if user is None:
+        user = User(
+            email=email, password_hash=hash_password(password), name=name
+        )
+        session.add(user)
+        try:
+            await session.flush()
+        except IntegrityError as exc:
+            await session.rollback()
+            raise ConflictError("邮箱已被使用") from exc
+
+    existing_member = (
+        await session.execute(
+            select(TenantMember.id).where(
+                TenantMember.tenant_id == tenant_id, TenantMember.user_id == user.id
+            )
+        )
+    ).scalar_one_or_none()
+    if existing_member is not None:
+        raise ConflictError("该用户已是本租户成员")
+
+    member = TenantMember(tenant_id=tenant_id, user_id=user.id)
+    session.add(member)
+    try:
+        await session.flush()
+        session.add(
+            AuditLog(
+                tenant_id=tenant_id,
+                actor_id=actor_id,
+                action="member.created",
+                resource_type="member",
+                resource_id=member.id,
+                detail={"email": user.email, "user_id": str(user.id)},
+            )
+        )
+        await session.commit()
+    except IntegrityError as exc:
+        await session.rollback()
+        raise ConflictError("成员已存在") from exc
+    return user
+
+
+async def set_member_roles(
+    session: AsyncSession,
+    *,
+    tenant_id: UUID,
+    actor_id: UUID,
+    user_id: UUID,
+    role_codes: list[str],
+) -> list[str]:
+    await set_tenant(session, tenant_id)
+    member = (
+        await session.execute(
+            select(TenantMember).where(
+                TenantMember.tenant_id == tenant_id, TenantMember.user_id == user_id
+            )
+        )
+    ).scalar_one_or_none()
+    if member is None:
+        raise NotFoundError("成员不存在")
+
+    codes = sorted(set(role_codes))
+    roles: list[Role] = []
+    if codes:
+        roles = list(
+            (
+                await session.execute(
+                    select(Role).where(Role.tenant_id == tenant_id, Role.code.in_(codes))
+                )
+            )
+            .scalars()
+            .all()
+        )
+        found = {role.code for role in roles}
+        missing = [item for item in codes if item not in found]
+        if missing:
+            raise NotFoundError(f"角色不存在: {', '.join(missing)}")
+
+    await session.execute(
+        delete(MemberRole).where(
+            MemberRole.tenant_id == tenant_id, MemberRole.member_id == member.id
+        )
+    )
+    session.add_all(
+        [
+            MemberRole(tenant_id=tenant_id, member_id=member.id, role_id=role.id)
+            for role in roles
+        ]
+    )
+    session.add(
+        AuditLog(
+            tenant_id=tenant_id,
+            actor_id=actor_id,
+            action="member.roles_updated",
+            resource_type="member",
+            resource_id=member.id,
+            detail={"user_id": str(user_id), "role_codes": codes},
+        )
+    )
+    await session.commit()
+    return codes
+
+
+async def list_audit_logs(
+    session: AsyncSession, *, tenant_id: UUID, page: int, page_size: int
+) -> tuple[list[AuditLog], int]:
+    await set_tenant(session, tenant_id)
+    condition = AuditLog.tenant_id == tenant_id
+    total = (
+        await session.execute(select(func.count()).select_from(AuditLog).where(condition))
+    ).scalar_one()
+    rows = list(
+        (
+            await session.execute(
+                select(AuditLog)
+                .where(condition)
+                .order_by(AuditLog.created_at.desc(), AuditLog.id.desc())
+                .limit(page_size)
+                .offset((page - 1) * page_size)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return rows, int(total)
