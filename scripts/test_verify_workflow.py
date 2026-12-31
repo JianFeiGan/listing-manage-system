@@ -145,6 +145,19 @@ class VerifyWorkflowTest(unittest.TestCase):
             vw._hook_command_matches("python3 /tmp/verify_workflow.py --stop", "--stop")
         )
 
+    def test_hook_command_rejects_glued_operators_and_prefixed_interpreters(self) -> None:
+        script = '"$CLAUDE_PROJECT_DIR/scripts/verify_workflow.py"'
+        bad = [
+            f"python3;true {script} --stop",
+            f"python3&&true {script} --stop",
+            f"./python3 {script} --stop",
+            f"evil/python3 {script} --stop",
+            f"python-evil {script} --stop",
+            "python3 scripts/verify_workflow.py --stop",
+        ]
+        for cmd in bad:
+            self.assertFalse(vw._hook_command_matches(cmd, "--stop"), cmd)
+
     def test_clean_strips_unicode_control_and_format(self) -> None:
         cleaned = vw._clean("a\u202eb\u200bc\nd")
         self.assertNotIn("\u202e", cleaned)

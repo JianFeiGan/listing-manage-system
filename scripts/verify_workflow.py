@@ -306,32 +306,38 @@ def check_workflow_gate() -> Check:
     return Check("workflow-gate", True, "阶段门禁一致")
 
 
-_HOOK_SHELL_OPERATORS = {"|", "||", "&", "&&", ";", ">", ">>", "<", "<<", "`"}
+_INTERPRETER_RE = re.compile(r"python3?(?:\.\d+)?")
+_SHELL_META_RE = re.compile(r"[;&|<>`$()\n\r\\]")
+_PROJECT_VAR = "$CLAUDE_PROJECT_DIR"
 
 
 def _hook_command_matches(cmd: str, flag: str) -> bool:
-    """只接受单条 python 调用：python3 <repo>/scripts/verify_workflow.py <flag>。"""
-    if "\n" in cmd or "\r" in cmd:
+    """只接受单条 python 调用：python3 <repo>/scripts/verify_workflow.py <flag>。
+
+    先做字符类白名单（除 $CLAUDE_PROJECT_DIR 外不允许任何 shell 元字符），
+    再要求解释器是裸名 python / python3 / python3.x，脚本路径精确等于仓库内脚本。
+    """
+    normalized = cmd.replace("${CLAUDE_PROJECT_DIR}", _PROJECT_VAR).replace(
+        _PROJECT_VAR, "@PROJECT@"
+    )
+    if _SHELL_META_RE.search(normalized):
         return False
     try:
-        tokens = shlex.split(cmd)
+        tokens = shlex.split(normalized)
     except ValueError:
         return False
     if len(tokens) != 3:
         return False
-    if any(tok in _HOOK_SHELL_OPERATORS for tok in tokens):
+    if not _INTERPRETER_RE.fullmatch(tokens[0]):
         return False
-    if not Path(tokens[0]).name.startswith("python"):
-        return False
-    script = tokens[1]
-    for var in ("${CLAUDE_PROJECT_DIR}", "$CLAUDE_PROJECT_DIR"):
-        script = script.replace(var, str(ROOT))
+    script = tokens[1].replace("@PROJECT@", str(ROOT))
     script_path = Path(script)
     if not script_path.is_absolute():
-        script_path = ROOT / script_path
+        return False
     if not _inside(script_path, ROOT):
         return False
-    if script_path.resolve() != (ROOT / "scripts" / "verify_workflow.py").resolve():
+    expected = (ROOT / "scripts" / "verify_workflow.py").resolve()
+    if script_path.resolve() != expected:
         return False
     return tokens[2] == flag
 
