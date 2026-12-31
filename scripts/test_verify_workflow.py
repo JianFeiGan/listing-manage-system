@@ -128,6 +128,29 @@ class VerifyWorkflowTest(unittest.TestCase):
         finally:
             sys.stdin = old
 
+    def test_hook_command_requires_real_python_invocation(self) -> None:
+        ok = 'python3 "$CLAUDE_PROJECT_DIR/scripts/verify_workflow.py" --session-start'
+        self.assertTrue(vw._hook_command_matches(ok, "--session-start"))
+        self.assertFalse(vw._hook_command_matches(ok, "--stop"))
+        # 伪造：echo 里带关键字
+        self.assertFalse(vw._hook_command_matches("echo verify_workflow.py --stop", "--stop"))
+        # shell 操作符拼接
+        self.assertFalse(
+            vw._hook_command_matches(
+                "python3 scripts/verify_workflow.py --stop ; echo hi", "--stop"
+            )
+        )
+        # 脚本路径越出仓库
+        self.assertFalse(
+            vw._hook_command_matches("python3 /tmp/verify_workflow.py --stop", "--stop")
+        )
+
+    def test_clean_strips_unicode_control_and_format(self) -> None:
+        cleaned = vw._clean("a\u202eb\u200bc\nd")
+        self.assertNotIn("\u202e", cleaned)
+        self.assertNotIn("\u200b", cleaned)
+        self.assertNotIn("\n", cleaned)
+
 
 if __name__ == "__main__":
     unittest.main()

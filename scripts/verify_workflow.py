@@ -16,8 +16,10 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import shlex
 import subprocess
 import sys
+import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -84,8 +86,11 @@ class Check:
 
 
 def _clean(value: str, limit: int = 80) -> str:
-    """仓库内容进输出前清洗：去控制字符、截断。"""
-    return re.sub(r"[\x00-\x1f\x7f]", " ", value)[:limit]
+    """仓库内容进输出前清洗：去掉 Unicode 控制 / 格式字符（含 bidi、零宽），截断。"""
+    return "".join(
+        ch if unicodedata.category(ch) not in ("Cc", "Cf") and ch.isprintable() else " "
+        for ch in value
+    )[:limit]
 
 
 def _inside(path: Path, base: Path) -> bool:
@@ -170,7 +175,11 @@ def check_design_approved() -> Check:
     if not bad:
         return Check("design-approved", True, f"状态：{_approved_label(_read(docs[-1]))}")
     if _plans() or _has_code():
-        return Check("design-approved", False, f"设计文档未批准: {bad}，但已有计划/代码：设计未批准不能进下一步")
+        return Check(
+            "design-approved",
+            False,
+            f"设计文档未批准: {bad}，但已有计划/代码：设计未批准不能进下一步",
+        )
     return Check("design-approved", True, f"未批准（尚未进入下一步）: {bad}")
 
 
@@ -237,9 +246,11 @@ def check_index_sync() -> Check:
     problems = []
     design_docs = {p.resolve() for p in _design_docs()}
     plans = {p.resolve() for p in _plans()}
-    if not any(l in design_docs for l in _links_in(ROOT / "docs/project/design/README.md")):
+    design_links = _links_in(ROOT / "docs/project/design/README.md")
+    plan_links = _links_in(ROOT / "docs/project/plans/README.md")
+    if not any(link in design_docs for link in design_links):
         problems.append("docs/project/design/README.md 没有链接到设计文档")
-    if not any(l in plans for l in _links_in(ROOT / "docs/project/plans/README.md")):
+    if not any(link in plans for link in plan_links):
         problems.append("docs/project/plans/README.md 没有链接到实施计划")
     if problems:
         return Check("index-sync", False, "; ".join(problems))
@@ -295,6 +306,36 @@ def check_workflow_gate() -> Check:
     return Check("workflow-gate", True, "阶段门禁一致")
 
 
+_HOOK_SHELL_OPERATORS = {"|", "||", "&", "&&", ";", ">", ">>", "<", "<<", "`"}
+
+
+def _hook_command_matches(cmd: str, flag: str) -> bool:
+    """只接受单条 python 调用：python3 <repo>/scripts/verify_workflow.py <flag>。"""
+    if "\n" in cmd or "\r" in cmd:
+        return False
+    try:
+        tokens = shlex.split(cmd)
+    except ValueError:
+        return False
+    if len(tokens) != 3:
+        return False
+    if any(tok in _HOOK_SHELL_OPERATORS for tok in tokens):
+        return False
+    if not Path(tokens[0]).name.startswith("python"):
+        return False
+    script = tokens[1]
+    for var in ("${CLAUDE_PROJECT_DIR}", "$CLAUDE_PROJECT_DIR"):
+        script = script.replace(var, str(ROOT))
+    script_path = Path(script)
+    if not script_path.is_absolute():
+        script_path = ROOT / script_path
+    if not _inside(script_path, ROOT):
+        return False
+    if script_path.resolve() != (ROOT / "scripts" / "verify_workflow.py").resolve():
+        return False
+    return tokens[2] == flag
+
+
 def _hook_command_present(hooks: object, event: str, flag: str) -> bool:
     if not isinstance(hooks, dict):
         return False
@@ -308,7 +349,7 @@ def _hook_command_present(hooks: object, event: str, flag: str) -> bool:
             if not isinstance(h, dict) or h.get("type") != "command":
                 continue
             cmd = h.get("command")
-            if isinstance(cmd, str) and "verify_workflow.py" in cmd and flag in cmd:
+            if isinstance(cmd, str) and _hook_command_matches(cmd, flag):
                 return True
     return False
 
@@ -326,7 +367,11 @@ def check_hooks_configured() -> Check:
         hooks, "Stop", "--stop"
     )
     if not ok:
-        return Check("hooks", False, ".claude/settings.json 未配置 verify_workflow.py 的 SessionStart/Stop hook")
+        return Check(
+            "hooks",
+            False,
+            ".claude/settings.json 未配置 verify_workflow.py 的 SessionStart/Stop hook",
+        )
     return Check("hooks", True, "SessionStart/Stop hook 已配置")
 
 
@@ -365,7 +410,7 @@ def collect_warnings() -> list[str]:
             warns.append("最近一次提交改了代码但没有改文档（规范：文档与代码同提交）")
     st = _git("status", "--porcelain")
     if st:
-        doc_lines = [l for l in st.splitlines() if "docs/" in l or "AGENTS.md" in l]
+        doc_lines = [line for line in st.splitlines() if "docs/" in line or "AGENTS.md" in line]
         if doc_lines:
             warns.append(f"有未提交的文档变更：{len(doc_lines)} 个")
     return warns
