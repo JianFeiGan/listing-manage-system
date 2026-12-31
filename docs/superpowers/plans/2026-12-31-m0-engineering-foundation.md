@@ -713,7 +713,7 @@ Expected: FAIL（`ModuleNotFoundError: lms_identity.main`）
 
 - [ ] **Step 3: 实现平台运营开通租户与登录 / JWT**
 
-- `security.py`：`hash_password` / `verify_password` 用 `pwdlib.PasswordHash.recommended()`（argon2）；`create_access_token(*, user_id, tenant_id)` / `create_refresh_token(*, user_id, tenant_id)`：PyJWT，payload `{"sub": str(user_id), "tenant_id": str(tenant_id), "type": "access" | "refresh", "iat", "exp"}`；`create_platform_token(*, admin_id)`：payload `{"sub": str(admin_id), "scope": "platform", "type": "access", "iat", "exp"}`；`decode_token(token) -> TokenPayload` 校验签名、过期、`type`，失败抛 `UnauthenticatedError`
+- `security.py`：`hash_password` / `verify_password` 用 `pwdlib.PasswordHash.recommended()`（argon2）；`create_access_token(*, user_id, tenant_id, permissions: list[str])` / `create_refresh_token(*, user_id, tenant_id)`：PyJWT，payload `{"sub": str(user_id), "tenant_id": str(tenant_id), "permissions": [...], "type": "access" | "refresh", "iat", "exp"}`（权限校验读 claim，见架构详细设计 §2.2.1）；`create_platform_token(*, admin_id)`：payload `{"sub": str(admin_id), "scope": "platform", "type": "access", "iat", "exp"}`；`decode_token(token) -> TokenPayload` 校验签名、过期、`type`，失败抛 `UnauthenticatedError`
 - `cli.py`：`python -m lms_identity.cli create-platform-admin --email --password --name` 创建 `platform_admin`
 - `POST /api/v1/platform/auth/login`：校验平台管理员密码 → 返回平台 token（`scope=platform`，无 tenant_id）
 - `POST /api/v1/platform/tenants`（需平台 token）：建 tenant、admin user、tenant_member、`tenant_admin` 角色（带 4 个权限）、member_role、audit_log `platform.tenant.created`；slug 或邮箱重复 → `ConflictError`（409）
@@ -776,7 +776,7 @@ Expected: FAIL（`ModuleNotFoundError: lms_identity.deps`）
 
 - [ ] **Step 3: 实现 RBAC 与审计**
 
-- `deps.py`：`get_current_user` 解析 Bearer token → 加载 member、roles、permissions；`require_permission(code)` 无权限抛 `PermissionDeniedError`（403）
+- `deps.py`：`get_current_user` 解析 Bearer token（含 `permissions` claim）→ 构建当前用户；`require_permission(code)` 校验 token 的 `permissions` claim（不调 identity），无权限抛 `PermissionDeniedError`（403）
 - `POST /api/v1/roles`（`role:manage`）：创建角色并绑定权限
 - `POST /api/v1/members`（`user:manage`）：邮箱已存在则复用 user，建 tenant_member
 - `PUT /api/v1/members/{user_id}/roles`（`role:manage`）：设置成员角色

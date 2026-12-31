@@ -94,7 +94,7 @@ web (Vue 3) ──HTTPS──▶ gateway ──▶ identity | product | supply |
 | ads | platform / ai | 广告数据、素材 |
 | finance | trade / supply | 结算 / 成本归集 |
 | 各域服务 | plugin-runner | 同步扩展点执行 |
-| 各域服务 | identity | 权限校验 / 审计写入（M0 起） |
+| 各域服务 | identity | 审计写入（异步事件）；权限校验本地读 JWT `permissions` claim（§2.2.1） |
 
 ## 2. 核心时序
 
@@ -118,6 +118,12 @@ web ──Bearer JWT──▶ gateway ──验签/过期/type──▶ 注入 X
 
 - gateway 先剥离客户端自带的 `X-User-Id` / `X-Tenant-Id` / `X-Platform-Admin-Id`，再注入。
 - `scope == platform` 的 token 注入 `X-Platform-Admin-Id`（无 tenant_id）。
+
+### 2.2.1 权限校验（定稿）
+
+- JWT access token 带 `permissions: [...]` claim（登录 / 刷新时由 identity 按 角色 → 权限码 计算写入）。
+- 各服务 `require_permission(code)` 本地校验 claim，**不**每请求调 identity（不设 `/internal/authorize`）。
+- 权限变更在 access token 过期后生效（默认 30 分钟）；需要立即生效 → 重新登录 / 刷新 token。
 
 ### 2.3 事件链路（outbox → MQ → worker）
 
@@ -297,6 +303,7 @@ finance: 归集 cost_record（采购 / 物流 / 平台费用）→ 利润
 - `tenant 1─n tenant_member n─1 user`；`tenant_member n─n role`（member_role）。
 - `product.spu 1─n sku`；`sku 1─n channel_listing`；`channel_listing n─1 shop`。
 - `supply.inventory_balance` 是聚合读模型，**真源是 `inventory_ledger`**（append-only，余额 = 流水聚合）。
+- 防超卖：扣减走 `UPDATE inventory_balance SET available = available - :n WHERE ... AND available >= :n`（条件更新，affected=0 → 冲突），并写 `inventory_ledger`。
 - `listing.listing_task 1─n listing_task_item`；item 引用 `sku_id` 与 `channel_listing_id`。
 - `trade.order 1─n order_item`；`order 1─n order_shipment`；`order 1─n after_sale_order`。
 - `listing_task` / `ai_generation_task` 同构：主表 + 明细表 + 同一状态机。
@@ -374,7 +381,6 @@ CREATE POLICY tenant_isolation ON <schema>.<table>
 内部接口（仅服务间）：
 - `POST /internal/execute`（plugin-runner）
 - `POST /internal/ai/generations`、`GET /internal/ai/generations/{id}`（ai）
-- `POST /internal/authorize`（identity 权限校验）
 
 ### 4.4 事件清单（event_type）
 
@@ -393,7 +399,23 @@ CREATE POLICY tenant_isolation ON <schema>.<table>
 | ai.generation.completed | ai | 调用方 | task_id, asset_id |
 | ai.generation.failed | ai | 调用方 | task_id, error |
 
-信封字段固定：`event_id, event_type, event_version, tenant_id, aggregate_type, aggregate_id, occurred_at, trace_id, payload`。
+信封字段固定：`event_id, event_type, event_version, tenant_id, aggregate_type, aggregate_id, occurred_at, trace_id, payload`。消费者幂等键：`(consumer, event_id)`。
+
+### 4.5 核心接口字段（主干）
+
+| 接口 | 请求字段 | 响应字段 |
+|---|---|---|
+| `POST /api/v1/platform/auth/login` | email, password | access_token, refresh_token, token_type |
+| `POST /api/v1/platform/tenants` | tenant_name, tenant_slug, admin_email, admin_password, admin_name | tenant_id |
+| `POST /api/v1/auth/login` | email, password, tenant_slug | access_token, refresh_token, token_type |
+| `GET /api/v1/auth/me` | — | user_id, tenant_id, email, name, roles[], permissions[] |
+| `GET /api/v1/spus` | page, page_size, keyword, status | items[]{id, code, name, category_id, status}, total, page, page_size |
+| `POST /api/v1/listing-tasks` | type, platform, shop_id, sku_ids[], template_id | task_id |
+| `GET /api/v1/listing-tasks/{id}` | — | id, status, total, succeeded, failed, items[]{id, sku_id, status, last_error} |
+| `POST /internal/ai/generations` | tenant_id, capability, prompt, inputs, count | task_id |
+| `GET /internal/ai/generations/{id}` | — | task_id, status, items[]{asset_id, status} |
+
+未列出的接口，字段级 schema 由对应里程碑的 Task brief 定稿；但必须遵守 §4.1 的约定。
 
 ## 5. 插件扩展点契约
 
@@ -432,7 +454,8 @@ config_schema: {type: object, properties: {margin: {type: number}}}
 
 ### 5.3 执行协议
 
-- **sync**：调用方 → `POST /internal/execute {tenant_id, extension_point, payload}` → plugin-runner 按 `tenant_plugin.enabled` + priority 依次执行 → 返回 `{results: [{plugin_id, status, output}], outcome: "allow" | "deny"}`。
+- **同步**：调用方 → `POST /internal/execute {tenant_id, extension_point, payload}` → plugin-runner 按 `tenant_plugin.enabled` + priority 依次执行 → 返回 `{results: [{plugin_id, status, output}], outcome: "allow" | "deny"}`。
+- 扩展点契约（id / type / api_version / 默认 timeout / fail 策略）由核心代码（`packages/plugin-sdk` 常量，版本化）定义——真相源在代码；租户可配：启用 / 禁用 / priority / config。改契约走 `api_version`，旧版继续兼容。
 - **async**：领域事件 → plugin-runner 按订阅分发。
 - 隔离：子进程 / 容器执行；`timeout_ms` 超时强制终止；无数据库直连；凭 scope token 调核心 API。
 - 审计：每次执行写 `plugin_execution_log`（tenant_id, plugin_id, extension_point, duration_ms, status, error）。
@@ -476,8 +499,8 @@ class AIProviderAdapter(Protocol):
 ```
 
 - `ai_model_route` 决定 capability → (provider, model, priority)。
-- 每次调用写 `ai_usage_record`（units, cost）；租户配额在调用前检查。
-- 内容审核：输入 / 输出各一次。
+- 每次调用写 `ai_usage_record`（units, cost）；租户配额在调用前检查：配额不足 → 创建任务前返回 `QUOTA_EXCEEDED`。
+- 内容审核：输入 / 输出各一次；审核拒绝 → item `failed`（`last_error=MODERATION_REJECTED`），任务终态可见。
 
 ## 8. 部署拓扑
 
@@ -521,7 +544,7 @@ class AIProviderAdapter(Protocol):
 | 指标 | 基线（目标，待压测） |
 |---|---|
 | 目标客户 | 小公司（10–100 人）· 商品 10 万 SKU 等级 |
-| 租户规模 | 单集群 ≥ 100 租户 |
+| 租户规模 | 单机起步；单机可承载租户数 / SKU 数上限由压测确定（不预设 100 租户）；超限先升配，再按服务拆机 |
 | 单租户 SKU | 10 万级 |
 | 单租户日单 | 1 万级 |
 | API p95 | 读 ≤ 500ms，写 ≤ 1s |
