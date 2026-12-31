@@ -54,6 +54,11 @@
 - 目标客户：10–100 人、多平台多店铺、SKU 数万级、日单几千到几万的中小跨境卖家。
 - 单租户：店铺数几十，用户数几十到几百。
 
+### 1.7 环境要求
+
+- 本机有 Docker 环境（Docker 28.0.4）：testcontainers、docker compose 可用。
+- Python 环境管理使用 `uv`（Python 3.12；`uv sync` / `uv run`）。
+
 ## 2. 范围
 
 ### 2.1 业务模块（12 个）
