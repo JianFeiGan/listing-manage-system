@@ -321,13 +321,16 @@ finance: 归集 cost_record（采购 / 物流 / 平台费用）→ 利润
 
 ```sql
 ALTER TABLE <schema>.<table> ENABLE ROW LEVEL SECURITY;
+ALTER TABLE <schema>.<table> FORCE ROW LEVEL SECURITY;
 CREATE POLICY tenant_isolation ON <schema>.<table>
   USING (tenant_id = current_setting('app.tenant_id')::uuid);
 ```
 
 - 事务开始：`SELECT set_config('app.tenant_id', :tenant_id, true)`（`shared.db.set_tenant`）。
 - 全局表（tenant、user、platform_admin、permission）不启用 RLS；跨租户控制面走 platform 身份。
-- 测试：`SET ROLE app_user`（非超级用户）验证策略生效（超级用户会绕过 RLS）。
+- 连接角色：应用连接用受限角色 `app_user`（非 superuser、非表 owner、无 BYPASSRLS，只授 DML）；迁移用 owner 角色；`FORCE ROW LEVEL SECURITY` 让 owner 也受策略约束。
+- `db.assert_rls_role(session)`：校验 `pg_roles.rolsuper / rolbypassrls`，可绕过 RLS 的角色直接报错（失败显形）。
+- 测试：用受限角色通过 `create_engine → create_session_factory → set_tenant` 同一路径验证（不再手工 `SET ROLE`）。
 
 ## 4. 接口契约
 

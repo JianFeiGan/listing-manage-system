@@ -334,7 +334,7 @@ from uuid import uuid4
 
 import pytest
 from sqlalchemy import text
-from testcontainers.postgres import PostgresContainer
+from testcontainers.community.postgres import PostgresContainer
 
 from lms_shared.db import create_engine, create_session_factory, set_tenant
 
@@ -548,7 +548,7 @@ git commit -m "feat(shared): event envelope and outbox relay"
 # services/identity/tests/conftest.py
 import pytest
 from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker
-from testcontainers.postgres import PostgresContainer
+from testcontainers.community.postgres import PostgresContainer
 
 
 @pytest.fixture(scope="session")
