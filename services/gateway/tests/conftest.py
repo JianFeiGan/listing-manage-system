@@ -92,3 +92,13 @@ def expired_token() -> str:
 @pytest.fixture
 def platform_token() -> str:
     return _sign({"sub": str(uuid4()), "scope": "platform", "type": "access"})
+
+@pytest.fixture
+def refresh_token() -> str:
+    return _sign(
+        {
+            "sub": str(uuid4()),
+            "tenant_id": str(uuid4()),
+            "type": "refresh",
+        }
+    )

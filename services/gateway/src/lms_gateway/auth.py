@@ -17,7 +17,7 @@ PUBLIC_PATHS = {
     "/readyz",
 }
 
-_VALID_TYPES = {"access", "refresh"}
+PLATFORM_SCOPE = "platform"
 
 
 @dataclass(frozen=True)
@@ -53,12 +53,16 @@ def verify_token(
 
     sub_raw = raw.get("sub")
     token_type = raw.get("type")
-    if not isinstance(sub_raw, str) or token_type not in _VALID_TYPES:
+    # 受保护路径只接受 access token，refresh token 不得透传
+    if not isinstance(sub_raw, str) or token_type != "access":
         raise UnauthenticatedError("token 无效或已过期")
     try:
         sub = UUID(sub_raw)
     except ValueError as exc:
         raise UnauthenticatedError("token 无效或已过期") from exc
+
+    scope_raw = raw.get("scope")
+    scope = scope_raw if isinstance(scope_raw, str) else None
 
     tenant_id: UUID | None = None
     tenant_raw = raw.get("tenant_id")
@@ -67,13 +71,14 @@ def verify_token(
             tenant_id = UUID(str(tenant_raw))
         except ValueError as exc:
             raise UnauthenticatedError("token 无效或已过期") from exc
+    # 租户 token 必须携带合法 tenant_id；平台 token 无 tenant_id
+    if scope != PLATFORM_SCOPE and tenant_id is None:
+        raise UnauthenticatedError("token 无效或已过期")
 
     permissions_raw = raw.get("permissions")
     permissions = (
         [str(item) for item in permissions_raw] if isinstance(permissions_raw, list) else []
     )
-    scope_raw = raw.get("scope")
-    scope = scope_raw if isinstance(scope_raw, str) else None
     return TokenPayload(
         sub=sub,
         type=str(token_type),

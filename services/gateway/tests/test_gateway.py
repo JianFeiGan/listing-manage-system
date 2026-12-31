@@ -1,6 +1,7 @@
 import json
 import os
-from uuid import UUID
+from datetime import UTC, datetime, timedelta
+from uuid import UUID, uuid4
 
 import jwt
 import pytest
@@ -126,3 +127,27 @@ async def test_rate_limit_sets_retry_after(client, valid_token, upstream, monkey
     assert r.status_code == 429
     assert int(r.headers["Retry-After"]) > 0
     assert upstream.call_count == 2
+
+@pytest.mark.asyncio
+async def test_refresh_token_returns_401(client, refresh_token) -> None:
+    r = await client.get(
+        "/api/v1/auth/me", headers={"Authorization": f"Bearer {refresh_token}"}
+    )
+    assert r.status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_access_token_without_tenant_id_returns_401(client) -> None:
+    now = datetime.now(UTC)
+    token = jwt.encode(
+        {
+            "sub": str(uuid4()),
+            "type": "access",
+            "iat": now,
+            "exp": now + timedelta(minutes=5),
+        },
+        os.environ["JWT_SECRET"],
+        algorithm="HS256",
+    )
+    r = await client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {token}"})
+    assert r.status_code == 401
