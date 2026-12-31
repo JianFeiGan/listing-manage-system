@@ -9,6 +9,7 @@ from uuid import UUID
 import aio_pika
 from lms_shared.events import EventEnvelope
 from lms_shared.logging import get_logger
+from pydantic import ValidationError
 from sqlalchemy import DateTime, Integer, String, Text, Uuid
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -297,6 +298,14 @@ class EventConsumer:
         await dead_queue.bind(dead_exchange, routing_key="#")
 
     async def _on_message(self, message: aio_pika.abc.AbstractIncomingMessage) -> None:
-        async with message.process(requeue=False):
+        try:
             env = EventEnvelope.model_validate_json(message.body)
+        except ValidationError:
+            # 毒消息无法解析信封，重放也不会成功：记错误日志并拒绝（不重新入队）
+            logger.error("丢弃无法解析的事件消息：非合法 EventEnvelope JSON")
+            await message.reject(requeue=False)
+            return
+        # handle 内部异常（如基础设施错误）向外抛出时 requeue=True，由 broker 重投（至少一次语义）；
+        # 业务处理失败已在 handle 内记录到 event_attempt 并走重试/死信，不会走到这里。
+        async with message.process(requeue=True):
             await self.handle(env)

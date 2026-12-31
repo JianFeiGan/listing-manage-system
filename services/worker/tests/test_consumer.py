@@ -1,3 +1,4 @@
+from contextlib import asynccontextmanager
 from typing import Any
 from uuid import uuid4
 
@@ -224,3 +225,84 @@ async def test_migration_creates_worker_tables(session_factory) -> None:
 
 def test_worker_tables_isolated_in_schema() -> None:
     assert {t.schema for t in WorkerBase.metadata.tables.values()} == {"worker"}
+
+
+class _FakeIncomingMessage:
+    """模拟 aio_pika IncomingMessage 的 ack/nack/reject 行为。"""
+
+    def __init__(self, body: bytes) -> None:
+        self.body = body
+        self.acked = False
+        self.nacked: list[bool] = []
+        self.rejected: list[bool] = []
+
+    @asynccontextmanager
+    async def process(self, *, requeue: bool = True):
+        try:
+            yield
+        except Exception:
+            self.nacked.append(requeue)
+            raise
+        else:
+            self.acked = True
+
+    async def reject(self, *, requeue: bool = True) -> None:
+        self.rejected.append(requeue)
+
+
+@pytest.mark.asyncio
+async def test_on_message_rejects_poison_payload_without_requeue(consumer) -> None:
+    message = _FakeIncomingMessage(b"not-json")
+    await consumer._on_message(message)  # type: ignore[arg-type]
+    assert message.rejected == [False]
+    assert message.acked is False
+    assert message.nacked == []
+
+
+@pytest.mark.asyncio
+async def test_on_message_nacks_with_requeue_when_session_factory_fails() -> None:
+    def broken_factory():
+        raise RuntimeError("database down")
+
+    consumer = EventConsumer(broken_factory)  # type: ignore[arg-type]
+    env = make_event(event_type="demo.ping", tenant_id=uuid4(), aggregate_type="Demo",
+                     aggregate_id=uuid4(), payload={})
+    message = _FakeIncomingMessage(env.model_dump_json().encode())
+    with pytest.raises(RuntimeError, match="database down"):
+        await consumer._on_message(message)  # type: ignore[arg-type]
+    assert message.nacked == [True]
+    assert message.acked is False
+    assert message.rejected == []
+
+
+@pytest.mark.asyncio
+async def test_on_message_nacks_with_requeue_when_retry_publish_fails(
+    session_factory,
+) -> None:
+    async def boom(env):
+        raise RuntimeError("handler failed")
+
+    async def broken_retry(env, delay):
+        raise RuntimeError("broker down")
+
+    HANDLERS["demo.ping"] = boom
+    consumer = EventConsumer(session_factory, retry_publisher=broken_retry)
+    env = make_event(event_type="demo.ping", tenant_id=uuid4(), aggregate_type="Demo",
+                     aggregate_id=uuid4(), payload={})
+    message = _FakeIncomingMessage(env.model_dump_json().encode())
+    with pytest.raises(RuntimeError, match="broker down"):
+        await consumer._on_message(message)  # type: ignore[arg-type]
+    assert message.nacked == [True]
+    assert message.acked is False
+    assert message.rejected == []
+
+
+@pytest.mark.asyncio
+async def test_on_message_acks_after_successful_handle(consumer) -> None:
+    env = make_event(event_type="demo.ping", tenant_id=uuid4(), aggregate_type="Demo",
+                     aggregate_id=uuid4(), payload={})
+    message = _FakeIncomingMessage(env.model_dump_json().encode())
+    await consumer._on_message(message)  # type: ignore[arg-type]
+    assert message.acked is True
+    assert message.nacked == []
+    assert message.rejected == []
