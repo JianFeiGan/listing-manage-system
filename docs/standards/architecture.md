@@ -4,7 +4,7 @@
 
 ## 服务边界
 
-- 服务：gateway、identity、product、supply、listing、trade、finance、ads、platform、worker、plugin-runner；前端 apps/web
+- 服务：gateway、identity、product、supply、listing、trade、finance、ads、ai、platform、worker、plugin-runner；前端 apps/web
 - 每个服务独立项目、独立启动、独立数据库 schema
 - 不跨服务直连数据库；不跨服务写事务
 
