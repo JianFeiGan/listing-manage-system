@@ -66,3 +66,23 @@ def test_dockerfiles_base_image_uv_sync_and_no_secrets() -> None:
             if stripped.startswith("COPY") and not stripped.startswith("COPY --from="):
                 assert ".env" not in stripped
                 assert "secret" not in stripped.lower()
+
+
+def test_compose_uses_restricted_app_user_and_non_guest_rabbitmq() -> None:
+    text = (ROOT / "infra" / "docker-compose.yml").read_text(encoding="utf-8")
+    # 应用运行连接使用受限角色 app_user（enforce_rls_role 默认校验不能为 superuser/bypassrls）
+    assert "app_user" in text
+    # RabbitMQ 不得使用仅限 loopback 的 guest 默认账号
+    assert "guest:guest" not in text
+    assert ":-guest" not in text
+
+
+def test_postgres_init_creates_restricted_app_user_and_is_mounted() -> None:
+    init_sql = ROOT / "infra" / "postgres" / "init.sql"
+    assert init_sql.exists()
+    text = init_sql.read_text(encoding="utf-8")
+    assert "NOSUPERUSER" in text
+    assert "NOBYPASSRLS" in text
+
+    compose = (ROOT / "infra" / "docker-compose.yml").read_text(encoding="utf-8")
+    assert "./postgres/init.sql:/docker-entrypoint-initdb.d/10-app-user.sql:ro" in compose

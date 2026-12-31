@@ -1,5 +1,7 @@
 # 本地开发部署脚手架：默认口令（POSTGRES、JWT、RABBITMQ 均为 dev 默认值）
 # 仅供本地开发使用；生产环境必须通过环境变量覆盖所有默认口令与密钥，严禁直接使用默认值上线。
+# 迁移使用 admin（POSTGRES_USER）执行；app 服务运行连接使用受限角色 app_user（enforce_rls_role 默认校验）。
+# app_user 由 postgres 数据卷首次初始化时挂载执行的 ./postgres/init.sql 创建。
 services:
   postgres:
     image: postgres:16-alpine
@@ -11,6 +13,7 @@ services:
       - "5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
+      - ./postgres/init.sql:/docker-entrypoint-initdb.d/10-app-user.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
       interval: 5s
@@ -32,8 +35,8 @@ services:
   rabbitmq:
     image: rabbitmq:3-management
     environment:
-      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-guest}
-      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-guest}
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-lms}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-lms-dev}
     ports:
       - "5672:5672"
       - "15672:15672"
@@ -50,9 +53,9 @@ services:
       context: ..
       dockerfile: services/identity/Dockerfile
     environment:
-      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-lms}
+      DATABASE_URL: postgresql+asyncpg://${APP_DB_USER:-app_user}:${APP_DB_PASSWORD:-app_user_dev}@postgres:5432/${POSTGRES_DB:-lms}
       REDIS_URL: redis://redis:6379/0
-      RABBITMQ_URL: amqp://${RABBITMQ_USER:-guest}:${RABBITMQ_PASSWORD:-guest}@rabbitmq:5672/
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-lms}:${RABBITMQ_PASSWORD:-lms-dev}@rabbitmq:5672/
       JWT_SECRET: ${JWT_SECRET:-dev-change-me}
       JWT_ALGORITHM: HS256
       ACCESS_TOKEN_TTL_MINUTES: "30"
@@ -88,9 +91,9 @@ services:
       context: ..
       dockerfile: services/worker/Dockerfile
     environment:
-      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-lms}
+      DATABASE_URL: postgresql+asyncpg://${APP_DB_USER:-app_user}:${APP_DB_PASSWORD:-app_user_dev}@postgres:5432/${POSTGRES_DB:-lms}
       REDIS_URL: redis://redis:6379/0
-      RABBITMQ_URL: amqp://${RABBITMQ_USER:-guest}:${RABBITMQ_PASSWORD:-guest}@rabbitmq:5672/
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-lms}:${RABBITMQ_PASSWORD:-lms-dev}@rabbitmq:5672/
       JWT_SECRET: ${JWT_SECRET:-dev-change-me}
     depends_on:
       postgres:
@@ -105,9 +108,9 @@ services:
       context: ..
       dockerfile: services/plugin-runner/Dockerfile
     environment:
-      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-lms}
+      DATABASE_URL: postgresql+asyncpg://${APP_DB_USER:-app_user}:${APP_DB_PASSWORD:-app_user_dev}@postgres:5432/${POSTGRES_DB:-lms}
       REDIS_URL: redis://redis:6379/0
-      RABBITMQ_URL: amqp://${RABBITMQ_USER:-guest}:${RABBITMQ_PASSWORD:-guest}@rabbitmq:5672/
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-lms}:${RABBITMQ_PASSWORD:-lms-dev}@rabbitmq:5672/
       JWT_SECRET: ${JWT_SECRET:-dev-change-me}
       JWT_ALGORITHM: HS256
     depends_on:
