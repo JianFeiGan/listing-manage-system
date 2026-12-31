@@ -7,8 +7,12 @@ from httpx import AsyncClient
 from lms_identity.deps import CurrentUser, require_permission
 from lms_shared.db import create_engine, create_session_factory, set_tenant
 from lms_shared.errors import PermissionDeniedError
-from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy import select, text
+from sqlalchemy.ext.asyncio import (
+    AsyncSession,
+    async_sessionmaker,
+    create_async_engine,
+)
 
 ACME_PASSWORD = "secret123"
 
@@ -506,5 +510,29 @@ async def test_service_layer_under_rls(
                 s, email="svc@acme.test", password=ACME_PASSWORD, tenant_slug="acme"
             )
             assert result.permissions == ["audit:read"]
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_pooled_connection_empty_tenant_setting_is_fail_closed(
+    client: AsyncClient, provisioned_tenant: dict[str, Any], migrated_db: str
+) -> None:
+    """池化连接复用后事务级 app.tenant_id 为空串：RLS 必须 NULLIF 后返回 0 行而非 uuid 转换报错。"""
+    # 延迟导入：避免 collection 阶段把 identity 模型注册进共享 Base.metadata
+    from lms_identity.models import Role
+
+    app_url = os.environ["DATABASE_URL"]
+    engine = create_async_engine(app_url)  # 默认连接池（非 NullPool），模拟连接复用
+    factory = create_session_factory(engine)
+    try:
+        tenant_id = UUID(provisioned_tenant["tenant_id"])
+        async with factory() as s:
+            await set_tenant(s, tenant_id)
+            await s.commit()
+        # 新会话复用同一池化连接：事务级 app.tenant_id 已失效，current_setting 返回空串
+        async with factory() as s:
+            roles = list((await s.execute(select(Role))).scalars().all())
+        assert roles == []
     finally:
         await engine.dispose()

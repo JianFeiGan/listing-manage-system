@@ -266,13 +266,15 @@ def upgrade() -> None:
         'ON identity."platform_admin" (lower(email))'
     )
 
-    # 租户隔离：ENABLE + FORCE RLS；未设租户上下文时 current_setting 返回 NULL → 0 行（fail-closed）
+    # 租户隔离：ENABLE + FORCE RLS；未设租户上下文时 fail-closed 返回 0 行。
+    # 池化连接在前一事务 set_config(..., true) 结束后 current_setting 返回空串 '' 而非 NULL，
+    # 需先 NULLIF 转为 NULL 再转 uuid，避免 ''::uuid 报 invalid input syntax。
     for table in _RLS_TABLES:
         op.execute(f"ALTER TABLE {SCHEMA}.{table} ENABLE ROW LEVEL SECURITY")
         op.execute(f"ALTER TABLE {SCHEMA}.{table} FORCE ROW LEVEL SECURITY")
         op.execute(
             f"CREATE POLICY tenant_isolation ON {SCHEMA}.{table} "
-            "USING (tenant_id = current_setting('app.tenant_id', true)::uuid)"
+            "USING (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid)"
         )
 
     # 审计日志 append-only：禁止 UPDATE / DELETE

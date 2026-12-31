@@ -21,6 +21,7 @@ from sqlalchemy.pool import NullPool
 from testcontainers.community.postgres import PostgresContainer
 
 IDENTITY_DIR = Path(__file__).resolve().parents[1]
+SHARED_DIR = Path(__file__).resolve().parents[3] / "packages" / "shared"
 
 PLATFORM_ADMIN_EMAIL = "root@lms.test"
 ACME_PASSWORD = "secret123"
@@ -55,6 +56,16 @@ async def _create_app_role(admin_url: str) -> None:
                     f"TO {APP_DB_USER}"
                 )
             )
+            # outbox 位于 shared schema，应用角色同样需要读写/清理权限
+            await conn.execute(
+                text(f"GRANT USAGE ON SCHEMA shared TO {APP_DB_USER}")
+            )
+            await conn.execute(
+                text(
+                    "GRANT SELECT, INSERT, UPDATE, DELETE, TRUNCATE ON ALL TABLES "
+                    f"IN SCHEMA shared TO {APP_DB_USER}"
+                )
+            )
     finally:
         await engine.dispose()
 
@@ -77,6 +88,10 @@ def migrated_db(pg_url: str) -> Iterator[str]:
     previous = {key: os.environ.get(key) for key in env}
     os.environ.update(env)
     try:
+        # identity 业务事件写入 shared.outbox，先升级共享 schema 迁移
+        shared_config = Config(str(SHARED_DIR / "alembic.ini"))
+        shared_config.set_main_option("script_location", str(SHARED_DIR / "alembic"))
+        command.upgrade(shared_config, "head")
         config = Config(str(IDENTITY_DIR / "alembic.ini"))
         config.set_main_option("script_location", str(IDENTITY_DIR / "alembic"))
         command.upgrade(config, "head")
@@ -113,7 +128,7 @@ async def _truncate_identity_tables(
         await s.execute(text(
             "TRUNCATE identity.member_role, identity.role_permission, identity.role, "
             "identity.tenant_member, identity.audit_log, identity.\"user\", "
-            "identity.tenant, identity.\"platform_admin\" CASCADE"
+            "identity.tenant, identity.\"platform_admin\", shared.outbox CASCADE"
         ))
         await s.commit()
 

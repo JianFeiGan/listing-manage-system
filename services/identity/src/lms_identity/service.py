@@ -6,6 +6,7 @@ from uuid import UUID
 
 from fastapi import Request
 from lms_shared.config import BaseServiceSettings
+from lms_shared.context import get_context
 from lms_shared.db import create_engine, create_session_factory, set_tenant
 from lms_shared.errors import (
     ConflictError,
@@ -13,6 +14,8 @@ from lms_shared.errors import (
     PermissionDeniedError,
     UnauthenticatedError,
 )
+from lms_shared.events import make_event
+from lms_shared.outbox import add_event
 from sqlalchemy import and_, delete, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -188,6 +191,19 @@ async def create_tenant(
             resource_id=tenant.id,
             detail={"slug": tenant_slug},
         )
+    )
+    # 与业务变更同事务写入 outbox；提交失败回滚则事件不落库
+    ctx = get_context()
+    await add_event(
+        session,
+        make_event(
+            event_type="identity.tenant.registered",
+            tenant_id=tenant.id,
+            aggregate_type="tenant",
+            aggregate_id=tenant.id,
+            payload={"slug": tenant_slug},
+            trace_id=ctx.trace_id if ctx is not None else None,
+        ),
     )
     try:
         await session.commit()

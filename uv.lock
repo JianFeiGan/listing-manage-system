@@ -988,6 +988,7 @@ name = "lms-identity"
 version = "0.1.0"
 source = { editable = "services/identity" }
 dependencies = [
+    { name = "aio-pika" },
     { name = "alembic" },
     { name = "fastapi" },
     { name = "httpx" },
@@ -1007,6 +1008,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
+    { name = "aio-pika", specifier = ">=9" },
     { name = "alembic", specifier = ">=1.13" },
     { name = "fastapi", specifier = ">=0.115" },
     { name = "httpx", specifier = ">=0.27" },
