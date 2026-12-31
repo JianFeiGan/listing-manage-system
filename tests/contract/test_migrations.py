@@ -1,0 +1,135 @@
+from __future__ import annotations
+
+import asyncio
+from pathlib import Path
+
+from alembic import command
+from alembic.config import Config
+from sqlalchemy import text
+from sqlalchemy.engine import make_url
+from sqlalchemy.ext.asyncio import create_async_engine
+from sqlalchemy.pool import NullPool
+from testcontainers.community.postgres import PostgresContainer
+
+ROOT = Path(__file__).resolve().parents[2]
+APP_DB_USER = "app_user"
+APP_DB_PASSWORD = "app_user_pw"
+
+# 同一共享库依次执行 shared / identity / worker / plugin-runner 迁移
+MIGRATIONS = (
+    ("packages/shared/alembic.ini", "packages/shared/alembic"),
+    ("services/identity/alembic.ini", "services/identity/alembic"),
+    ("services/worker/alembic.ini", "services/worker/alembic"),
+    ("services/plugin-runner/alembic.ini", "services/plugin-runner/alembic"),
+)
+
+
+async def _create_app_role(admin_url: str) -> None:
+    """迁移前创建受限应用角色（模拟 compose 的 init.sql 先行创建）。"""
+    engine = create_async_engine(admin_url, poolclass=NullPool)
+    try:
+        async with engine.begin() as conn:
+            await conn.execute(
+                text(
+                    f"CREATE ROLE {APP_DB_USER} LOGIN PASSWORD '{APP_DB_PASSWORD}' "
+                    "NOSUPERUSER NOBYPASSRLS"
+                )
+            )
+    finally:
+        await engine.dispose()
+
+
+async def _assert_app_user_grants(admin_url: str) -> None:
+    """以 app_user 连接校验各 schema/表的 DML 授权与可查询性。"""
+    app_url = (
+        make_url(admin_url)
+        .set(username=APP_DB_USER, password=APP_DB_PASSWORD)
+        .render_as_string(hide_password=False)
+    )
+    engine = create_async_engine(app_url, poolclass=NullPool)
+    try:
+        async with engine.connect() as conn:
+            checks = {
+                "identity schema": "SELECT has_schema_privilege('app_user', 'identity', 'USAGE')",
+                "identity.tenant SELECT": (
+                    "SELECT has_table_privilege('app_user', 'identity.tenant', 'SELECT')"
+                ),
+                "worker.processed_event SELECT": (
+                    "SELECT has_table_privilege('app_user', 'worker.processed_event', 'SELECT')"
+                ),
+                "plugin.tenant_plugin SELECT": (
+                    "SELECT has_table_privilege('app_user', 'plugin.tenant_plugin', 'SELECT')"
+                ),
+                "shared schema": "SELECT has_schema_privilege('app_user', 'shared', 'USAGE')",
+                "shared.outbox SELECT": (
+                    "SELECT has_table_privilege('app_user', 'shared.outbox', 'SELECT')"
+                ),
+            }
+            for label, sql in checks.items():
+                assert (await conn.execute(text(sql))).scalar_one() is True, label
+
+            # 实际查询不报权限错误（空表返回 0 行）
+            for table in (
+                "identity.tenant",
+                "worker.processed_event",
+                "plugin.tenant_plugin",
+                "shared.outbox",
+            ):
+                count = (
+                    await conn.execute(text(f"SELECT count(*) FROM {table}"))
+                ).scalar_one()
+                assert count == 0, table
+    finally:
+        await engine.dispose()
+
+
+async def _assert_version_tables(admin_url: str) -> None:
+    """四个服务各自独立的 alembic 版本表都存在且各有一条 head 记录。"""
+    engine = create_async_engine(admin_url, poolclass=NullPool)
+    try:
+        async with engine.connect() as conn:
+            tables = (
+                await conn.execute(
+                    text(
+                        "SELECT table_name FROM information_schema.tables "
+                        "WHERE table_schema = 'public'"
+                    )
+                )
+            ).scalars().all()
+            version_tables = {
+                "alembic_version_shared": "0001_shared_init",
+                "alembic_version_identity": "0001_identity_init",
+                "alembic_version_worker": "0001_worker_init",
+                "alembic_version_plugin_runner": "0001_plugin_init",
+            }
+            assert set(version_tables) <= set(tables)
+            for table, revision in version_tables.items():
+                rows = (
+                    await conn.execute(text(f"SELECT version_num FROM public.{table}"))
+                ).scalars().all()
+                assert rows == [revision], (table, rows)
+    finally:
+        await engine.dispose()
+
+
+def test_all_services_migrate_on_one_database_with_app_user_grants(
+    monkeypatch,
+) -> None:
+    """复现 C1：同一共享库连续执行四个迁移必须成功，且 app_user 有 DML 权限。"""
+    with PostgresContainer("postgres:16-alpine") as pg:
+        admin_url = pg.get_connection_url().replace(
+            "postgresql+psycopg2", "postgresql+asyncpg"
+        )
+        monkeypatch.setenv("DATABASE_URL", admin_url)
+        monkeypatch.setenv("REDIS_URL", "redis://localhost:6379/0")
+        monkeypatch.setenv("RABBITMQ_URL", "amqp://guest:guest@localhost:5672/")
+        monkeypatch.setenv("JWT_SECRET", "contract-test-secret")
+
+        asyncio.run(_create_app_role(admin_url))
+        for ini_path, script_path in MIGRATIONS:
+            config = Config(str(ROOT / ini_path))
+            config.set_main_option("script_location", str(ROOT / script_path))
+            command.upgrade(config, "head")
+
+        asyncio.run(_assert_app_user_grants(admin_url))
+        asyncio.run(_assert_version_tables(admin_url))

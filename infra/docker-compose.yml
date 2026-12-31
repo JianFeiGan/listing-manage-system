@@ -9,7 +9,9 @@
 #   infra/postgres/init.sql，且 init.sql 仅在数据卷首次初始化时执行，已初始化的数据卷需手工同步角色口令。
 # 上述必填变量未设置时 docker compose 会直接报错退出（:? 必填语法，不存在静默默认值）。
 # 数据库/缓存/MQ 端口仅绑定 127.0.0.1，不对外暴露；nginx 是唯一对外入口（80）。
-# 迁移使用 admin（POSTGRES_USER）执行；app 服务运行连接使用受限角色 app_user（enforce_rls_role 默认校验）。
+# 迁移使用 admin（POSTGRES_USER）执行：首次启动后在仓库根目录运行 bash infra/migrate.sh
+#   （依次升级 shared / identity / worker / plugin-runner，并打印创建平台管理员命令）。
+# app 服务运行连接使用受限角色 app_user（enforce_rls_role 默认校验）。
 # app_user 由 postgres 数据卷首次初始化时挂载执行的 ./postgres/init.sql 创建。
 services:
   postgres:

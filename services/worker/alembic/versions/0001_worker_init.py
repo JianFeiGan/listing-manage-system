@@ -57,6 +57,22 @@ def upgrade() -> None:
         schema=SCHEMA,
     )
 
+    # 授予受限应用角色 DML 权限（仅当角色已存在；测试在迁移后创建角色时跳过）
+    op.execute(
+        f"""
+        DO $$
+        BEGIN
+          IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'app_user') THEN
+            GRANT USAGE ON SCHEMA {SCHEMA} TO app_user;
+            GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA {SCHEMA}
+              TO app_user;
+            ALTER DEFAULT PRIVILEGES IN SCHEMA {SCHEMA}
+              GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO app_user;
+          END IF;
+        END $$;
+        """
+    )
+
 
 def downgrade() -> None:
     for table in ("dead_letter", "event_attempt", "processed_event"):
