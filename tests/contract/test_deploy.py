@@ -86,3 +86,24 @@ def test_postgres_init_creates_restricted_app_user_and_is_mounted() -> None:
 
     compose = (ROOT / "infra" / "docker-compose.yml").read_text(encoding="utf-8")
     assert "./postgres/init.sql:/docker-entrypoint-initdb.d/10-app-user.sql:ro" in compose
+
+
+def test_compose_requires_jwt_secret_without_default() -> None:
+    text = (ROOT / "infra" / "docker-compose.yml").read_text(encoding="utf-8")
+    # 不得存在静默的 dev JWT 密钥回退，必须由 .env / 环境变量提供
+    assert "JWT_SECRET:-" not in text
+    assert "${JWT_SECRET:?" in text
+
+
+def test_compose_infra_ports_bound_to_loopback_only() -> None:
+    text = (ROOT / "infra" / "docker-compose.yml").read_text(encoding="utf-8")
+    for port in ("5432", "6379", "5672", "15672"):
+        assert f'"127.0.0.1:{port}:{port}"' in text
+        assert f'- "{port}:{port}"' not in text
+
+
+def test_nginx_overwrites_x_forwarded_for() -> None:
+    text = (ROOT / "infra" / "nginx" / "nginx.conf").read_text(encoding="utf-8")
+    # 覆盖而非追加 X-Forwarded-For，防止客户端伪造前置地址
+    assert "proxy_set_header X-Forwarded-For $remote_addr;" in text
+    assert "$proxy_add_x_forwarded_for" not in text
