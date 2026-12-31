@@ -206,26 +206,113 @@ async def test_create_member_twice_returns_409(client: AsyncClient, admin_token:
 
 
 @pytest.mark.asyncio
-async def test_create_member_reuses_existing_user_across_tenants(
+async def test_create_member_rejects_existing_email_across_tenants(
     client: AsyncClient, admin_token: str, platform_token: str
 ) -> None:
-    await client.post("/api/v1/roles", headers=_auth(admin_token), json=ROLE_BODY)
+    """他租户已存在的邮箱不可被静默复用/挂接（防跨租户账号预劫持），返回 409 且不回显用户信息。"""
     await _provision_globex(client, platform_token)
     globex_token = await _login(
         client, email="boss@globex.test", password=ACME_PASSWORD, tenant_slug="globex"
     )
-    acme_me = await client.get("/api/v1/auth/me", headers=_auth(admin_token))
-    reused = await client.post(
+    conflict = await client.post(
         "/api/v1/members",
         headers=_auth(globex_token),
-        json={"email": "boss@acme.test", "name": "Ignored", "password": "other-password"},
+        json={
+            "email": "boss@acme.test",
+            "name": "Ignored",
+            "password": "other-password",
+        },
     )
-    assert reused.status_code == 201, reused.text
-    assert reused.json()["user_id"] == acme_me.json()["user_id"]
-    # 复用的用户按原密码登录
-    assert await _login(
-        client, email="boss@acme.test", password=ACME_PASSWORD, tenant_slug="globex"
+    assert conflict.status_code == 409
+    assert conflict.json()["code"] == "CONFLICT"
+    # 未被挂接到 globex 租户
+    denied = await client.post(
+        "/api/v1/auth/login",
+        json={
+            "email": "boss@acme.test",
+            "password": ACME_PASSWORD,
+            "tenant_slug": "globex",
+        },
     )
+    assert denied.status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_role_create_cannot_grant_permissions_beyond_actor(
+    client: AsyncClient, admin_token: str, member_token: str
+) -> None:
+    """仅有 role:manage 的成员不能创建包含越权权限的角色。"""
+    await client.post(
+        "/api/v1/roles",
+        headers=_auth(admin_token),
+        json={"code": "role_manager", "name": "Role Manager", "permissions": ["role:manage"]},
+    )
+    me = await client.get("/api/v1/auth/me", headers=_auth(member_token))
+    grant = await client.put(
+        f"/api/v1/members/{me.json()['user_id']}/roles",
+        headers=_auth(admin_token),
+        json={"role_codes": ["role_manager"]},
+    )
+    assert grant.status_code == 200, grant.text
+    actor_token = await _login(
+        client, email="staff@acme.test", password=ACME_PASSWORD, tenant_slug="acme"
+    )
+    escalated = await client.post(
+        "/api/v1/roles",
+        headers=_auth(actor_token),
+        json={"code": "sneaky", "name": "Sneaky", "permissions": ["role:manage", "audit:read"]},
+    )
+    assert escalated.status_code == 403
+    allowed = await client.post(
+        "/api/v1/roles",
+        headers=_auth(actor_token),
+        json={"code": "ok", "name": "Ok", "permissions": ["role:manage"]},
+    )
+    assert allowed.status_code == 201, allowed.text
+
+
+@pytest.mark.asyncio
+async def test_role_assign_cannot_assign_roles_with_permissions_beyond_actor(
+    client: AsyncClient, admin_token: str, member_token: str
+) -> None:
+    """仅有 role:manage 的成员不能把含越权权限的角色分配给他人。"""
+    for code, perms in (("role_manager", ["role:manage"]), ("auditor", ["audit:read"])):
+        r = await client.post(
+            "/api/v1/roles",
+            headers=_auth(admin_token),
+            json={"code": code, "name": code, "permissions": perms},
+        )
+        assert r.status_code == 201, r.text
+    created = await client.post(
+        "/api/v1/members",
+        headers=_auth(admin_token),
+        json={"email": "target@acme.test", "name": "Target", "password": ACME_PASSWORD},
+    )
+    assert created.status_code == 201
+    target_id = created.json()["user_id"]
+    me = await client.get("/api/v1/auth/me", headers=_auth(member_token))
+    actor_id = me.json()["user_id"]
+    grant = await client.put(
+        f"/api/v1/members/{actor_id}/roles",
+        headers=_auth(admin_token),
+        json={"role_codes": ["role_manager"]},
+    )
+    assert grant.status_code == 200
+    actor_token = await _login(
+        client, email="staff@acme.test", password=ACME_PASSWORD, tenant_slug="acme"
+    )
+    escalated = await client.put(
+        f"/api/v1/members/{target_id}/roles",
+        headers=_auth(actor_token),
+        json={"role_codes": ["auditor"]},
+    )
+    assert escalated.status_code == 403
+    allowed = await client.put(
+        f"/api/v1/members/{target_id}/roles",
+        headers=_auth(actor_token),
+        json={"role_codes": ["role_manager"]},
+    )
+    assert allowed.status_code == 200, allowed.text
 
 
 @pytest.mark.asyncio
@@ -368,6 +455,7 @@ async def test_service_layer_under_rls(
                 s,
                 tenant_id=tenant_id,
                 actor_id=admin_id,
+                actor_permissions=["role:manage", "audit:read"],
                 code="svc",
                 name="Svc",
                 permissions=["audit:read"],
@@ -393,6 +481,7 @@ async def test_service_layer_under_rls(
                 s,
                 tenant_id=tenant_id,
                 actor_id=admin_id,
+                actor_permissions=["role:manage", "audit:read"],
                 user_id=member.id,
                 role_codes=["svc"],
             )

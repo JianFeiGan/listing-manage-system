@@ -32,6 +32,7 @@ async def create_role(
         session,
         tenant_id=current.tenant_id,
         actor_id=current.user_id,
+        actor_permissions=list(current.permissions),
         code=body.code,
         name=body.name,
         permissions=body.permissions,
@@ -69,6 +70,7 @@ async def set_member_roles(
         session,
         tenant_id=current.tenant_id,
         actor_id=current.user_id,
+        actor_permissions=list(current.permissions),
         user_id=user_id,
         role_codes=body.role_codes,
     )

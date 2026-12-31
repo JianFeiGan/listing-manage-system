@@ -7,7 +7,12 @@ from uuid import UUID
 from fastapi import Request
 from lms_shared.config import BaseServiceSettings
 from lms_shared.db import create_engine, create_session_factory, set_tenant
-from lms_shared.errors import ConflictError, NotFoundError, UnauthenticatedError
+from lms_shared.errors import (
+    ConflictError,
+    NotFoundError,
+    PermissionDeniedError,
+    UnauthenticatedError,
+)
 from sqlalchemy import and_, delete, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -266,6 +271,7 @@ async def create_role(
     *,
     tenant_id: UUID,
     actor_id: UUID,
+    actor_permissions: list[str],
     code: str,
     name: str,
     permissions: list[str],
@@ -292,6 +298,9 @@ async def create_role(
         missing = [item for item in codes if item not in found]
         if missing:
             raise NotFoundError(f"权限码不存在: {', '.join(missing)}")
+    denied = [item for item in codes if item not in actor_permissions]
+    if denied:
+        raise PermissionDeniedError(f"无权授予权限: {', '.join(denied)}")
 
     role = Role(tenant_id=tenant_id, code=code, name=name)
     session.add(role)
@@ -330,33 +339,22 @@ async def create_member(
     password: str,
 ) -> User:
     await set_tenant(session, tenant_id)
-    user = (
-        await session.execute(select(User).where(func.lower(User.email) == email.lower()))
-    ).scalar_one_or_none()
-    if user is None:
-        user = User(
-            email=email, password_hash=hash_password(password), name=name
-        )
-        session.add(user)
-        try:
-            await session.flush()
-        except IntegrityError as exc:
-            await session.rollback()
-            raise ConflictError("邮箱已被使用") from exc
-
-    existing_member = (
+    existing = (
         await session.execute(
-            select(TenantMember.id).where(
-                TenantMember.tenant_id == tenant_id, TenantMember.user_id == user.id
-            )
+            select(User.id).where(func.lower(User.email) == email.lower())
         )
     ).scalar_one_or_none()
-    if existing_member is not None:
-        raise ConflictError("该用户已是本租户成员")
+    if existing is not None:
+        raise ConflictError("邮箱已存在")
 
-    member = TenantMember(tenant_id=tenant_id, user_id=user.id)
-    session.add(member)
+    user = User(
+        email=email, password_hash=hash_password(password), name=name
+    )
+    session.add(user)
     try:
+        await session.flush()
+        member = TenantMember(tenant_id=tenant_id, user_id=user.id)
+        session.add(member)
         await session.flush()
         session.add(
             AuditLog(
@@ -371,7 +369,7 @@ async def create_member(
         await session.commit()
     except IntegrityError as exc:
         await session.rollback()
-        raise ConflictError("成员已存在") from exc
+        raise ConflictError("邮箱已存在") from exc
     return user
 
 
@@ -380,6 +378,7 @@ async def set_member_roles(
     *,
     tenant_id: UUID,
     actor_id: UUID,
+    actor_permissions: list[str],
     user_id: UUID,
     role_codes: list[str],
 ) -> list[str]:
@@ -410,6 +409,23 @@ async def set_member_roles(
         missing = [item for item in codes if item not in found]
         if missing:
             raise NotFoundError(f"角色不存在: {', '.join(missing)}")
+        role_permissions = set(
+            (
+                await session.execute(
+                    select(RolePermission.permission_code)
+                    .where(
+                        RolePermission.tenant_id == tenant_id,
+                        RolePermission.role_id.in_([role.id for role in roles]),
+                    )
+                    .distinct()
+                )
+            )
+            .scalars()
+            .all()
+        )
+        denied = sorted(role_permissions - set(actor_permissions))
+        if denied:
+            raise PermissionDeniedError(f"无权授予权限: {', '.join(denied)}")
 
     await session.execute(
         delete(MemberRole).where(

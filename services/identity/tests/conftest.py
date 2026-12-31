@@ -72,7 +72,7 @@ def migrated_db(pg_url: str) -> Iterator[str]:
         "DATABASE_URL": pg_url,
         "REDIS_URL": "redis://localhost:6379/0",
         "RABBITMQ_URL": "amqp://guest:guest@localhost:5672/",
-        "JWT_SECRET": "jwt-test-key",
+        "JWT_SECRET": "test-only-jwt-secret-padding-jwt-test-key",
     }
     previous = {key: os.environ.get(key) for key in env}
     os.environ.update(env)
