@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from functools import partial
 
 import aio_pika
 from lms_shared.events import EventEnvelope
@@ -65,7 +66,7 @@ async def run_relay_forever(
                 continue
             relay = OutboxRelay(
                 session_factory,
-                publish=lambda env: publish_to_rabbitmq(channel, env),
+                publish=partial(publish_to_rabbitmq, channel),
             )
             while not stop_event.is_set():
                 try:
