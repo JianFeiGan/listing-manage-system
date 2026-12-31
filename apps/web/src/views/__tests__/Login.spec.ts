@@ -42,15 +42,45 @@ describe('Login', () => {
 
     await wrapper.find('input[name="email"]').setValue('a@acme.com')
     await wrapper.find('input[name="password"]').setValue('secret123')
+    await wrapper.find('input[name="tenant_slug"]').setValue('acme')
     await wrapper.find('form').trigger('submit')
     await flushPromises()
 
     expect(post).toHaveBeenCalledWith('/api/v1/auth/login', {
       email: 'a@acme.com',
       password: 'secret123',
-      tenant_slug: 'default',
+      tenant_slug: 'acme',
     })
     expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+  })
+
+  it('shows error when tenant_slug is blank on fallback login', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const post = vi.spyOn(apiClient, 'post').mockResolvedValue({
+      data: { access_token: 'a', refresh_token: 'r', token_type: 'bearer' },
+    })
+    const wrapper = mount(Login, {
+      global: { plugins: [pinia] },
+    })
+
+    await wrapper.find('input[name="email"]').setValue('a@acme.com')
+    await wrapper.find('input[name="password"]').setValue('secret123')
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+
+    expect(post).not.toHaveBeenCalled()
+    expect(wrapper.find('[role="alert"]').text()).toBe('请输入租户标识')
+  })
+
+  it('passes trimmed tenant_slug to injected login when filled', async () => {
+    const login = vi.fn().mockResolvedValue(undefined)
+    const wrapper = mount(Login, { global: { provide: { login } } })
+    await wrapper.find('input[name="email"]').setValue('a@acme.com')
+    await wrapper.find('input[name="password"]').setValue('secret123')
+    await wrapper.find('input[name="tenant_slug"]').setValue('  acme  ')
+    await wrapper.find('form').trigger('submit')
+    expect(login).toHaveBeenCalledWith('a@acme.com', 'secret123', 'acme')
   })
 
   it('shows fallback message when login rejects with non-Error value', async () => {

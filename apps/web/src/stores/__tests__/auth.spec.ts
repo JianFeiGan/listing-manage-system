@@ -43,12 +43,12 @@ describe('auth store', () => {
     })
     const store = useAuthStore()
 
-    await store.login('a@acme.com', 'secret123')
+    await store.login('a@acme.com', 'secret123', 'acme')
 
     expect(post).toHaveBeenCalledWith('/api/v1/auth/login', {
       email: 'a@acme.com',
       password: 'secret123',
-      tenant_slug: 'default',
+      tenant_slug: 'acme',
     })
     expect(store.accessToken).toBe('access-1')
     expect(store.refreshToken).toBe('refresh-1')
@@ -77,6 +77,18 @@ describe('auth store', () => {
     })
   })
 
+  it('login rejects without tenant_slug and does not call api', async () => {
+    const post = vi.spyOn(apiClient, 'post')
+    const store = useAuthStore()
+
+    await expect(store.login('a@acme.com', 'secret123')).rejects.toThrow('请输入租户标识')
+    await expect(store.login('a@acme.com', 'secret123', '   ')).rejects.toThrow(
+      '请输入租户标识',
+    )
+    expect(post).not.toHaveBeenCalled()
+    expect(store.accessToken).toBe('')
+  })
+
   it('initializes state from existing localStorage tokens', () => {
     storage.setItem('lms_access_token', 'saved-access')
     storage.setItem('lms_refresh_token', 'saved-refresh')
@@ -103,7 +115,9 @@ describe('auth store', () => {
     vi.spyOn(apiClient, 'post').mockResolvedValue({
       data: { access_token: 'tok', refresh_token: 'ref', token_type: 'bearer' },
     })
-    await expect(store.login('a@acme.com', 'secret123')).resolves.toBeUndefined()
+    await expect(
+      store.login('a@acme.com', 'secret123', 'acme'),
+    ).resolves.toBeUndefined()
     expect(store.accessToken).toBe('tok')
     expect(() => store.logout()).not.toThrow()
   })
@@ -115,7 +129,7 @@ describe('auth store', () => {
     vi.spyOn(apiClient, 'post').mockResolvedValue({
       data: { access_token: 'tok', refresh_token: 'ref', token_type: 'bearer' },
     })
-    await store.login('a@acme.com', 'secret123')
+    await store.login('a@acme.com', 'secret123', 'acme')
     expect(store.accessToken).toBe('tok')
     expect(() => store.logout()).not.toThrow()
   })

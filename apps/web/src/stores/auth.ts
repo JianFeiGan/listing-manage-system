@@ -33,16 +33,20 @@ export const useAuthStore = defineStore('auth', {
     refreshToken: readStorage(REFRESH_TOKEN_KEY),
   }),
   actions: {
-    // 登录：tenant_slug 由后续里程碑的租户选择提供，当前默认 'default'
+    // 登录必须提供租户标识（tenant_slug）：缺失时直接拒绝，避免静默登录到错误租户
     async login(
       email: string,
       password: string,
-      tenantSlug = 'default',
+      tenantSlug?: string,
     ): Promise<void> {
+      const slug = (tenantSlug ?? '').trim()
+      if (!slug) {
+        throw new Error('请输入租户标识')
+      }
       const { data } = await apiClient.post<LoginResponse>('/api/v1/auth/login', {
         email,
         password,
-        tenant_slug: tenantSlug,
+        tenant_slug: slug,
       })
       this.accessToken = data.access_token
       this.refreshToken = data.refresh_token

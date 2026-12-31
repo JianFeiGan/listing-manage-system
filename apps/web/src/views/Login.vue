@@ -3,7 +3,7 @@ import { inject, ref } from 'vue'
 import { isAxiosError } from 'axios'
 import { useAuthStore } from '../stores/auth'
 
-type LoginFn = (email: string, password: string) => Promise<void>
+type LoginFn = (email: string, password: string, tenantSlug?: string) => Promise<void>
 
 // 允许测试或上层通过 provide('login') 注入登录实现；未注入时回退到 auth store
 const injectedLogin = inject<LoginFn | undefined>('login', undefined)
@@ -11,6 +11,7 @@ const login: LoginFn = injectedLogin ?? useAuthStore().login
 
 const email = ref('')
 const password = ref('')
+const tenantSlug = ref('')
 const errorMessage = ref('')
 const submitting = ref(false)
 
@@ -27,7 +28,9 @@ async function handleSubmit(): Promise<void> {
   errorMessage.value = ''
   submitting.value = true
   try {
-    await login(email.value, password.value)
+    // 租户标识留空时仅传两个参数（由 store 校验并提示），填写时传入租户标识
+    const slug = tenantSlug.value.trim()
+    await (slug ? login(email.value, password.value, slug) : login(email.value, password.value))
   } catch (err) {
     errorMessage.value = resolveErrorMessage(err)
   } finally {
@@ -58,6 +61,16 @@ async function handleSubmit(): Promise<void> {
           type="password"
           autocomplete="current-password"
           required
+        />
+      </label>
+      <label>
+        租户标识
+        <input
+          v-model="tenantSlug"
+          name="tenant_slug"
+          type="text"
+          autocomplete="organization"
+          placeholder="租户 slug（如 acme）"
         />
       </label>
       <p v-if="errorMessage" class="login-error" role="alert">{{ errorMessage }}</p>
