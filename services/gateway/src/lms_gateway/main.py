@@ -1,0 +1,150 @@
+from __future__ import annotations
+
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from uuid import uuid4
+
+import httpx
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse, Response
+from lms_shared.errors import AppError
+from redis.asyncio import Redis
+
+from lms_gateway.auth import PUBLIC_PATHS, TokenPayload, verify_token
+from lms_gateway.rate_limit import check_rate_limit
+from lms_gateway.settings import GatewaySettings, get_settings
+
+_IDENTITY_HEADERS = ("X-User-Id", "X-Tenant-Id", "X-Platform-Admin-Id")
+
+# 转发响应时剔除 hop-by-hop 头及已由 httpx 解压/重算的头
+_EXCLUDED_RESPONSE_HEADERS = {
+    "connection",
+    "keep-alive",
+    "proxy-authenticate",
+    "proxy-authorization",
+    "te",
+    "trailer",
+    "trailers",
+    "transfer-encoding",
+    "upgrade",
+    "content-encoding",
+    "content-length",
+}
+
+
+def _get_redis(app: FastAPI, settings: GatewaySettings) -> Redis:
+    client: Redis | None = getattr(app.state, "redis", None)
+    if client is None:
+        client = Redis.from_url(settings.redis_url, decode_responses=True)
+        app.state.redis = client
+    return client
+
+
+def _build_upstream_headers(
+    request: Request, payload: TokenPayload | None, request_id: str
+) -> dict[str, str]:
+    headers = httpx.Headers(dict(request.headers))
+    for name in _IDENTITY_HEADERS:
+        if name in headers:
+            del headers[name]
+
+    if payload is not None:
+        if payload.scope == "platform":
+            headers["X-Platform-Admin-Id"] = str(payload.sub)
+        else:
+            headers["X-User-Id"] = str(payload.sub)
+            if payload.tenant_id is not None:
+                headers["X-Tenant-Id"] = str(payload.tenant_id)
+
+    headers["X-Request-Id"] = request_id
+    return dict(headers.items())
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    yield
+    client: Redis | None = getattr(app.state, "redis", None)
+    if client is not None:
+        await client.aclose()
+        app.state.redis = None
+
+
+def create_app() -> FastAPI:
+    application = FastAPI(title="lms-gateway", lifespan=lifespan)
+
+    @application.exception_handler(AppError)
+    async def _handle_app_error(request: Request, exc: AppError) -> JSONResponse:
+        return JSONResponse(
+            status_code=exc.status_code,
+            content={"code": exc.code, "message": exc.message},
+        )
+
+    @application.get("/healthz")
+    async def healthz() -> dict[str, str]:
+        return {"status": "ok"}
+
+    @application.get("/readyz")
+    async def readyz() -> dict[str, str]:
+        return {"status": "ready"}
+
+    @application.api_route(
+        "/{full_path:path}",
+        methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "HEAD"],
+    )
+    async def proxy(request: Request, full_path: str) -> Response:
+        path = "/" + full_path
+        if not path.startswith("/api/v1/"):
+            return JSONResponse(
+                status_code=404, content={"code": "NOT_FOUND", "message": "路径不存在"}
+            )
+
+        settings = get_settings()
+        payload: TokenPayload | None = None
+        if path not in PUBLIC_PATHS:
+            payload = verify_token(request.headers.get("Authorization"), settings)
+
+        request_id = request.headers.get("X-Request-Id") or str(uuid4())
+        subject = (
+            str(payload.tenant_id)
+            if payload is not None and payload.tenant_id is not None
+            else (request.client.host if request.client is not None else "unknown")
+        )
+        allowed, retry_after = await check_rate_limit(
+            _get_redis(request.app, settings),
+            subject=subject,
+            limit=settings.rate_limit_per_minute,
+        )
+        if not allowed:
+            return JSONResponse(
+                status_code=429,
+                content={"code": "RATE_LIMITED", "message": "请求过于频繁"},
+                headers={"Retry-After": str(retry_after), "X-Request-Id": request_id},
+            )
+
+        target = settings.identity_url.rstrip("/") + path
+        if request.url.query:
+            target = f"{target}?{request.url.query}"
+        headers = _build_upstream_headers(request, payload, request_id)
+        body = await request.body()
+
+        async with httpx.AsyncClient(timeout=30.0) as http_client:
+            upstream_resp = await http_client.request(
+                request.method, target, content=body, headers=headers
+            )
+
+        response_headers = {
+            k: v
+            for k, v in upstream_resp.headers.items()
+            if k.lower() not in _EXCLUDED_RESPONSE_HEADERS
+        }
+        response_headers["X-Request-Id"] = request_id
+        return Response(
+            content=upstream_resp.content,
+            status_code=upstream_resp.status_code,
+            headers=response_headers,
+        )
+
+    return application
+
+
+app = create_app()

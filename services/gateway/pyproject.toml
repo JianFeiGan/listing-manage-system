@@ -1,0 +1,31 @@
+[project]
+name = "lms-gateway"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = [
+  "lms-shared",
+  "fastapi>=0.115",
+  "uvicorn>=0.30",
+  "httpx>=0.27",
+  "pyjwt>=2",
+  "pydantic-settings>=2",
+  "redis>=5",
+]
+
+[dependency-groups]
+dev = [
+  "pytest",
+  "pytest-asyncio",
+  "respx",
+  "fakeredis",
+]
+
+[tool.uv.sources]
+lms-shared = { workspace = true }
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/lms_gateway"]
