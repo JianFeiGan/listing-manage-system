@@ -4,6 +4,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
+from lms_plugin_sdk.types import MAX_TIMEOUT_MS
+
 
 class ExtensionPointSpec(BaseModel):
     """扩展点声明：插件通过它向核心系统注册可被调用的处理函数。"""
@@ -11,7 +13,7 @@ class ExtensionPointSpec(BaseModel):
     id: str
     type: Literal["sync", "async"] = "sync"
     handler: str
-    timeout_ms: int = Field(default=1000, gt=0)
+    timeout_ms: int = Field(default=1000, gt=0, le=MAX_TIMEOUT_MS)
 
 
 class PluginManifest(BaseModel):

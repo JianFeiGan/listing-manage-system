@@ -1,4 +1,12 @@
-"""插件注册、安装、启用与同步扩展点执行 API。"""
+"""插件注册、安装、启用与同步扩展点执行 API。
+
+M0 信任边界（安全补偿控制，完整方案属 M7 插件体系完善）：
+- plugin-runner 是内部 HTTP 服务：不经 nginx 暴露，compose 不对外发布端口。
+- `/api/v1/plugins*` 依赖网关注入的 `X-Tenant-Id` 约定（网关负责剥离客户端伪造头）；
+  M0 不做服务内鉴权/权限码校验（scope token、`plugin:manage` 权限码校验属 M7）。
+- `/internal/execute` 仅允许内部服务调用；服务间鉴权（scope token）属 M7。
+- handler 模块受 `PLUGIN_ALLOWED_MODULES` 白名单限制，子进程使用脱敏最小环境变量。
+"""
 
 from __future__ import annotations
 
@@ -11,14 +19,14 @@ from lms_plugin_sdk.manifest import PluginManifest
 from lms_plugin_sdk.types import FAIL_OPEN_EXTENSION_POINTS
 from lms_shared.config import BaseServiceSettings
 from lms_shared.db import create_engine, create_session_factory, set_tenant
-from lms_shared.errors import ConflictError, NotFoundError
+from lms_shared.errors import AppError, ConflictError, NotFoundError
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from starlette.datastructures import State
 
-from lms_plugin_runner.executor import execute_handler
+from lms_plugin_runner.executor import execute_handler, validate_handler
 from lms_plugin_runner.models import (
     Plugin,
     PluginExecutionLog,
@@ -29,6 +37,13 @@ from lms_plugin_runner.models import (
 router = APIRouter(tags=["plugins"])
 
 TenantIdHeader = Annotated[UUID, Header()]
+
+
+class InvalidHandlerError(AppError):
+    """插件清单中的 handler 格式非法或模块不在 allowlist。"""
+
+    code = "INVALID_HANDLER"
+    status_code = 422
 
 
 class ExecuteRequest(BaseModel):
@@ -62,6 +77,12 @@ async def register_plugin(
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> dict[str, Any]:
     """平台级注册插件：写入 plugin 与 plugin_version（重复注册返回 409）。"""
+    for spec in manifest.extension_points:
+        try:
+            validate_handler(spec.handler)
+        except ValueError as exc:
+            raise InvalidHandlerError(str(exc)) from exc
+
     existing = await session.get(Plugin, manifest.id)
     if existing is not None:
         raise ConflictError(f"插件已存在：{manifest.id}")

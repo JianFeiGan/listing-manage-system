@@ -199,3 +199,127 @@ async def test_rls_isolates_tenants(
         a_logs = list((await s.execute(select(PluginExecutionLog))).scalars().all())
     assert len(a_plugins) == 1
     assert len(a_logs) == 1
+
+
+@pytest.mark.asyncio
+async def test_register_disallowed_handler_returns_422(client) -> None:
+    manifest = {
+        "id": "evil",
+        "name": "Evil",
+        "version": "1.0.0",
+        "extension_points": [
+            {"id": "demo.echo", "type": "sync", "handler": "os:system", "timeout_ms": 1000}
+        ],
+    }
+    r = await client.post("/api/v1/plugins", json=manifest)
+    assert r.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_register_timeout_over_max_returns_422(client) -> None:
+    manifest = {
+        "id": "slowpoke",
+        "name": "Slowpoke",
+        "version": "1.0.0",
+        "extension_points": [
+            {
+                "id": "demo.echo",
+                "type": "sync",
+                "handler": "lms_plugin_runner.hello_world:echo",
+                "timeout_ms": 100_000,
+            }
+        ],
+    }
+    r = await client.post("/api/v1/plugins", json=manifest)
+    assert r.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_error_response_and_log_hide_stderr(
+    client,
+    session_factory: async_sessionmaker[AsyncSession],
+    error_manifest,
+) -> None:
+    from lms_plugin_runner.models import PluginExecutionLog
+
+    await client.post("/api/v1/plugins", json=error_manifest)
+    await client.post("/api/v1/plugins/boom/install")
+    await client.post("/api/v1/plugins/boom/enable")
+    r = await client.post("/internal/execute", json={
+        "tenant_id": str(TENANT_ID), "extension_point": "demo.echo", "payload": {}})
+    assert r.status_code == 200
+    result = r.json()["results"][0]
+    assert result["status"] == "error"
+    assert "Traceback" not in result["error"]
+    assert "boom handler failed" not in result["error"]
+    assert "RuntimeError" not in result["error"]
+
+    async with session_factory() as s:
+        await set_tenant(s, TENANT_ID)
+        log = (await s.execute(select(PluginExecutionLog))).scalars().one()
+    assert log.error and "Traceback" not in log.error
+    assert "boom handler failed" not in log.error
+    assert "RuntimeError" not in log.error
+
+
+def test_child_env_scrubs_secrets(monkeypatch) -> None:
+    from lms_plugin_runner.executor import _child_env
+
+    monkeypatch.setenv("DATABASE_URL", "postgresql://secret")
+    monkeypatch.setenv("JWT_SECRET", "topsecret")
+    monkeypatch.setenv("RABBITMQ_URL", "amqp://secret")
+    monkeypatch.setenv("REDIS_URL", "redis://secret")
+    env = _child_env()
+    assert "DATABASE_URL" not in env
+    assert "JWT_SECRET" not in env
+    assert "RABBITMQ_URL" not in env
+    assert "REDIS_URL" not in env
+    assert "PATH" in env
+    assert "PLUGIN_ALLOWED_MODULES" in env
+
+
+def test_load_handler_rejects_disallowed_module(monkeypatch) -> None:
+    from lms_plugin_runner.executor import load_handler
+
+    monkeypatch.setenv("PLUGIN_ALLOWED_MODULES", "lms_plugin_runner")
+    with pytest.raises(ValueError):
+        load_handler("os:system")
+    with pytest.raises(ValueError):
+        load_handler("lms_plugin_runner_evil:run")
+    assert callable(load_handler("lms_plugin_runner.hello_world:echo"))
+
+
+@pytest.mark.asyncio
+async def test_disallowed_handler_at_execute_time_returns_error(
+    client,
+    session_factory: async_sessionmaker[AsyncSession],
+    monkeypatch,
+) -> None:
+    from lms_plugin_runner.models import PluginExecutionLog
+
+    manifest = {
+        "id": "evil",
+        "name": "Evil",
+        "version": "1.0.0",
+        "extension_points": [
+            {
+                "id": "demo.echo",
+                "type": "sync",
+                "handler": "lms_plugin_runner.hello_world:echo",
+                "timeout_ms": 1000,
+            }
+        ],
+    }
+    await client.post("/api/v1/plugins", json=manifest)
+    await client.post("/api/v1/plugins/evil/install")
+    await client.post("/api/v1/plugins/evil/enable")
+    # 注册后收紧 allowlist：执行期仍应拒绝
+    monkeypatch.setenv("PLUGIN_ALLOWED_MODULES", "other_prefix")
+    r = await client.post("/internal/execute", json={
+        "tenant_id": str(TENANT_ID), "extension_point": "demo.echo", "payload": {}})
+    assert r.status_code == 200
+    assert r.json()["results"][0]["status"] == "error"
+    async with session_factory() as s:
+        await set_tenant(s, TENANT_ID)
+        log = (await s.execute(select(PluginExecutionLog))).scalars().one()
+    assert log.status == "error"
