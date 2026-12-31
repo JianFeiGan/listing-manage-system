@@ -1,11 +1,10 @@
 import json
 import logging
 import os
-
-import httpx
 from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
+import httpx
 import jwt
 import pytest
 
@@ -157,7 +156,9 @@ async def test_access_token_without_tenant_id_returns_401(client) -> None:
 
 
 @pytest.mark.asyncio
-async def test_trace_context_propagated_to_upstream_and_client(client, valid_token, upstream) -> None:
+async def test_trace_context_propagated_to_upstream_and_client(
+    client, valid_token, upstream
+) -> None:
     trace_id = "abc123def456" + "0" * 20  # 32 位 hex
     r = await client.get(
         "/api/v1/auth/me",
@@ -176,7 +177,9 @@ async def test_trace_context_propagated_to_upstream_and_client(client, valid_tok
 
 
 @pytest.mark.asyncio
-async def test_x_trace_id_header_used_when_traceparent_absent(client, valid_token, upstream) -> None:
+async def test_x_trace_id_header_used_when_traceparent_absent(
+    client, valid_token, upstream
+) -> None:
     r = await client.get(
         "/api/v1/auth/me",
         headers={"Authorization": f"Bearer {valid_token}", "X-Trace-Id": "client-trace-99"},
@@ -233,3 +236,40 @@ def test_lifespan_configures_json_logging() -> None:
     assert handler.formatter is not None
     assert handler.formatter.__class__.__name__ == "JsonFormatter"
     assert getattr(handler.formatter, "service_name", None) == "gateway"
+
+
+@pytest.mark.asyncio
+async def test_anonymous_rate_limit_keys_by_x_real_ip(client, upstream, monkeypatch) -> None:
+    monkeypatch.setenv("RATE_LIMIT_PER_MINUTE", "1")
+    body = {"email": "boss@acme.test", "password": "secret"}
+    first = await client.post(
+        "/api/v1/auth/login", json=body, headers={"X-Real-IP": "203.0.113.1"}
+    )
+    other_ip = await client.post(
+        "/api/v1/auth/login", json=body, headers={"X-Real-IP": "203.0.113.2"}
+    )
+    limited = await client.post(
+        "/api/v1/auth/login", json=body, headers={"X-Real-IP": "203.0.113.1"}
+    )
+    assert first.status_code == 200
+    assert other_ip.status_code == 200
+    assert limited.status_code == 429
+
+
+@pytest.mark.asyncio
+async def test_admin_tokens_for_different_admins_have_separate_buckets(
+    client, upstream, monkeypatch
+) -> None:
+    from conftest import _sign
+
+    monkeypatch.setenv("RATE_LIMIT_PER_MINUTE", "1")
+    token_a = _sign({"sub": str(uuid4()), "scope": "platform", "type": "access"})
+    token_b = _sign({"sub": str(uuid4()), "scope": "platform", "type": "access"})
+
+    def hdr(token: str) -> dict[str, str]:
+        return {"Authorization": f"Bearer {token}", "X-Real-IP": "203.0.113.1"}
+
+    path = "/api/v1/platform/tenants"
+    assert (await client.get(path, headers=hdr(token_a))).status_code == 200
+    assert (await client.get(path, headers=hdr(token_b))).status_code == 200
+    assert (await client.get(path, headers=hdr(token_a))).status_code == 429
