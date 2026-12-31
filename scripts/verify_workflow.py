@@ -6,6 +6,9 @@
   python3 scripts/verify_workflow.py --json           # JSON 输出
   python3 scripts/verify_workflow.py --session-start  # SessionStart hook：输出 additionalContext
   python3 scripts/verify_workflow.py --stop           # Stop hook：失败时 exit 2（阻断并回传原因）
+
+已知限制：全部是字符串/正则匹配，不解析 Markdown 语法；结构约定变了要同步改这里。
+自测：python3 -m unittest scripts/test_verify_workflow.py
 """
 
 from __future__ import annotations
@@ -59,6 +62,15 @@ PLAN_REQUIRED_HEADER = [
     "## Review Focus",
 ]
 
+TASK_REQUIRED_MARKERS = [
+    ("- [ ]", "checkbox 步骤"),
+    ("**Files:**", "Files 块"),
+    ("**Interfaces:**", "Interfaces 块"),
+    ("Expected:", "Expected 验证"),
+    ("Expected: FAIL", "TDD 红灯步骤"),
+    ("git commit", "提交步骤"),
+]
+
 LINK_RE = re.compile(r"\[[^\]]*\]\(([^)]+)\)")
 STATUS_RE = re.compile(r"^\|\s*状态\s*\|\s*(.+?)\s*\|", re.M)
 
@@ -95,6 +107,14 @@ def _design_status(text: str) -> str:
     return m.group(1) if m else ""
 
 
+def _is_approved(text: str) -> bool:
+    return _design_status(text).startswith("已批准")
+
+
+def _task_blocks(text: str) -> list[str]:
+    return re.split(r"^### Task ", text, flags=re.M)[1:]
+
+
 def check_required_docs() -> Check:
     missing = [p for p in REQUIRED_DOCS if not (ROOT / p).is_file()]
     if missing:
@@ -106,61 +126,72 @@ def check_design_doc() -> Check:
     docs = _design_docs()
     if not docs:
         return Check("design-doc", False, "docs/superpowers/specs/ 下没有 *-design.md")
-    latest = docs[-1]
-    text = _read(latest)
-    missing = [s for s in DESIGN_REQUIRED_SECTIONS if s not in text]
-    if missing:
-        return Check("design-doc", False, f"{latest.name} 缺章节: {missing}")
-    if "V1 全量" not in text:
-        return Check("design-doc", False, f"{latest.name} 缺「V1 全量」范围声明")
-    return Check("design-doc", True, f"{latest.name}：章节齐全，V1 全量")
+    problems = []
+    for d in docs:
+        text = _read(d)
+        missing = [s for s in DESIGN_REQUIRED_SECTIONS if s not in text]
+        if missing:
+            problems.append(f"{d.name} 缺章节 {missing}")
+        if "V1 全量" not in text:
+            problems.append(f"{d.name} 缺「V1 全量」范围声明")
+    if problems:
+        return Check("design-doc", False, "; ".join(problems[:5]))
+    return Check("design-doc", True, f"{len(docs)} 个设计文档：章节齐全，V1 全量")
 
 
 def check_design_approved() -> Check:
     docs = _design_docs()
     if not docs:
         return Check("design-approved", False, "没有设计文档")
-    status = _design_status(_read(docs[-1]))
-    if "已批准" in status:
-        return Check("design-approved", True, f"状态：{status}")
+    bad = [d.name for d in docs if not _is_approved(_read(d))]
+    if not bad:
+        return Check("design-approved", True, f"状态：{_design_status(_read(docs[-1]))}")
     if _plans() or _has_code():
-        return Check("design-approved", False, f"设计文档状态「{status}」，但已有计划/代码：设计未批准不能进下一步")
-    return Check("design-approved", True, f"状态：{status}")
+        return Check("design-approved", False, f"设计文档未批准: {bad}，但已有计划/代码：设计未批准不能进下一步")
+    return Check("design-approved", True, f"未批准（尚未进入下一步）: {bad}")
+
+
+def _plan_problems(text: str, name: str) -> list[str]:
+    problems = [f"{name} 缺头部字段 {h}" for h in PLAN_REQUIRED_HEADER if h not in text]
+    blocks = _task_blocks(text)
+    if not blocks:
+        problems.append(f"{name} 没有 ### Task")
+    for i, block in enumerate(blocks, 1):
+        for needle, label in TASK_REQUIRED_MARKERS:
+            if needle not in block:
+                problems.append(f"{name} Task {i} 缺 {label}（{needle}）")
+    if "## Self-Review" not in text:
+        problems.append(f"{name} 缺 Self-Review")
+    return problems
 
 
 def check_plan() -> Check:
     plans = _plans()
     if not plans:
         return Check("plan", False, "docs/superpowers/plans/ 下没有实施计划")
-    latest = plans[-1]
-    text = _read(latest)
-    missing = [h for h in PLAN_REQUIRED_HEADER if h not in text]
-    if missing:
-        return Check("plan", False, f"{latest.name} 缺头部字段: {missing}")
-    blocks = re.split(r"^### Task ", text, flags=re.M)[1:]
-    if not blocks:
-        return Check("plan", False, f"{latest.name} 没有 ### Task")
-    problems = []
-    for i, block in enumerate(blocks, 1):
-        if "- [ ]" not in block and "- [x]" not in block:
-            problems.append(f"Task {i} 无 checkbox 步骤")
-        if "Expected:" not in block:
-            problems.append(f"Task {i} 无 Expected 验证")
+    problems: list[str] = []
+    for p in plans:
+        problems.extend(_plan_problems(_read(p), p.name))
     if problems:
-        return Check("plan", False, "; ".join(problems[:5]))
-    return Check("plan", True, f"{latest.name}：{len(blocks)} 个 Task，步骤/验证齐全")
+        return Check("plan", False, "; ".join(problems[:6]))
+    total = sum(len(_task_blocks(_read(p))) for p in plans)
+    return Check("plan", True, f"{len(plans)} 个计划，共 {total} 个 Task，步骤/验证齐全")
 
 
 def check_plan_spec() -> Check:
     plans = _plans()
     if not plans:
         return Check("plan-spec", False, "没有计划")
-    m = re.search(r"\*\*Spec:\*\*\s*(\S+)", _read(plans[-1]))
-    if not m:
-        return Check("plan-spec", False, "计划缺 **Spec:** 路径")
-    if not (ROOT / m.group(1)).is_file():
-        return Check("plan-spec", False, f"Spec 指向的文件不存在: {m.group(1)}")
-    return Check("plan-spec", True, f"Spec -> {m.group(1)}")
+    problems = []
+    for p in plans:
+        m = re.search(r"\*\*Spec:\*\*\s*(\S+)", _read(p))
+        if not m:
+            problems.append(f"{p.name} 缺 **Spec:** 路径")
+        elif not (ROOT / m.group(1)).is_file():
+            problems.append(f"{p.name} 的 Spec 指向不存在: {m.group(1)}")
+    if problems:
+        return Check("plan-spec", False, "; ".join(problems))
+    return Check("plan-spec", True, f"{len(plans)} 个计划的 Spec 路径存在")
 
 
 def _links_in(path: Path) -> list[Path]:
@@ -206,8 +237,12 @@ def check_links() -> Check:
 
 
 def check_standards() -> Check:
-    readme = _read(ROOT / "docs/standards/README.md")
-    testing = _read(ROOT / "docs/standards/testing.md")
+    readme_p = ROOT / "docs/standards/README.md"
+    testing_p = ROOT / "docs/standards/testing.md"
+    if not readme_p.is_file() or not testing_p.is_file():
+        return Check("standards", False, "docs/standards/README.md 或 testing.md 缺失")
+    readme = _read(readme_p)
+    testing = _read(testing_p)
     problems = []
     if "约束优先级" not in readme:
         problems.append("standards/README.md 缺「约束优先级」")
@@ -224,12 +259,25 @@ def check_workflow_gate() -> Check:
     has_plan = bool(_plans())
     has_code = _has_code()
     docs = _design_docs()
-    approved = bool(docs and "已批准" in _design_status(_read(docs[-1])))
+    approved = bool(docs) and all(_is_approved(_read(d)) for d in docs)
     if has_plan and not approved:
         return Check("workflow-gate", False, "已有实施计划但设计文档未批准")
     if has_code and not (approved and has_plan):
         return Check("workflow-gate", False, "已有代码但设计未批准或没有实施计划")
     return Check("workflow-gate", True, "阶段门禁一致")
+
+
+def check_hooks_configured() -> Check:
+    p = ROOT / ".claude" / "settings.json"
+    if not p.is_file():
+        return Check("hooks", False, ".claude/settings.json 不存在")
+    text = _read(p)
+    missing = [
+        k for k in ("verify_workflow.py", "--session-start", "--stop") if k not in text
+    ]
+    if missing:
+        return Check("hooks", False, f".claude/settings.json 缺 hook 配置: {missing}")
+    return Check("hooks", True, "SessionStart/Stop hook 已配置")
 
 
 def _git(*args: str) -> str | None:
@@ -277,7 +325,7 @@ def current_stage() -> str:
     docs = _design_docs()
     if not docs:
         return "需求/设计阶段（brainstorming）"
-    if "已批准" not in _design_status(_read(docs[-1])):
+    if not _is_approved(_read(docs[-1])):
         return "设计评审中"
     if not _plans():
         return "写实施计划（writing-plans）"
@@ -297,11 +345,34 @@ def run_all() -> list[Check]:
         check_links(),
         check_standards(),
         check_workflow_gate(),
+        check_hooks_configured(),
         check_doc_tracking(),
     ]
 
 
-def main() -> int:
+def _session_start_context(checks: list[Check]) -> str:
+    failures = [c for c in checks if not c.ok]
+    lines = [
+        f"[verify_workflow] {'PASS' if not failures else 'FAIL'} "
+        f"{len(checks) - len(failures)}/{len(checks)}"
+    ]
+    for c in failures:
+        lines.append(f"- FAIL {c.name}: {c.detail}")
+    for w in collect_warnings():
+        lines.append(f"- WARN {w}")
+    docs = _design_docs()
+    if docs:
+        lines.append(f"设计文档：{docs[-1].relative_to(ROOT)}（{_design_status(_read(docs[-1]))}）")
+    plans = _plans()
+    if plans:
+        lines.append(
+            f"实施计划：{plans[-1].relative_to(ROOT)}（{len(_task_blocks(_read(plans[-1])))} Task）"
+        )
+    lines.append(f"当前阶段：{current_stage()}")
+    return "\n".join(lines)
+
+
+def _main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--session-start", action="store_true")
@@ -312,19 +383,10 @@ def main() -> int:
     failures = [c for c in checks if not c.ok]
 
     if args.session_start:
-        lines = [
-            f"[verify_workflow] {'PASS' if not failures else 'FAIL'} "
-            f"{len(checks) - len(failures)}/{len(checks)}"
-        ]
-        for c in failures:
-            lines.append(f"- FAIL {c.name}: {c.detail}")
-        for w in collect_warnings():
-            lines.append(f"- WARN {w}")
-        lines.append(f"当前阶段：{current_stage()}")
         print(json.dumps({
             "hookSpecificOutput": {
                 "hookEventName": "SessionStart",
-                "additionalContext": "\n".join(lines),
+                "additionalContext": _session_start_context(checks),
             }
         }, ensure_ascii=False))
         return 0
@@ -352,6 +414,14 @@ def main() -> int:
         print(f"WARN  {w}")
     print(f"当前阶段：{current_stage()}")
     return 0 if not failures else 1
+
+
+def main() -> int:
+    try:
+        return _main()
+    except Exception as exc:  # 校验脚本自身崩了也要显形：exit 2 让 Stop hook 阻断
+        print(f"[verify_workflow] ERROR {type(exc).__name__}: {exc}", file=sys.stderr)
+        return 2
 
 
 if __name__ == "__main__":
