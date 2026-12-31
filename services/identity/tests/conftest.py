@@ -1,15 +1,30 @@
 import os
-from collections.abc import Iterator
+from collections.abc import AsyncIterator, Iterator
 from pathlib import Path
+from typing import Any
+from uuid import uuid4
 
 import pytest
 from alembic import command
 from alembic.config import Config
+from httpx import ASGITransport, AsyncClient
+from lms_identity.security import hash_password
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 from testcontainers.community.postgres import PostgresContainer
 
 IDENTITY_DIR = Path(__file__).resolve().parents[1]
+
+PLATFORM_ADMIN_EMAIL = "root@lms.test"
+ACME_PASSWORD = "secret123"
+ACME_BODY: dict[str, Any] = {
+    "tenant_name": "Acme",
+    "tenant_slug": "acme",
+    "admin_email": "boss@acme.test",
+    "admin_password": ACME_PASSWORD,
+    "admin_name": "Boss",
+}
 
 
 @pytest.fixture(scope="session")
@@ -47,3 +62,89 @@ def session_factory(migrated_db: str) -> async_sessionmaker[AsyncSession]:
     # 每个测试使用独立事件循环，NullPool 避免跨 loop 复用 asyncpg 连接
     engine = create_async_engine(migrated_db, poolclass=NullPool)
     return async_sessionmaker(engine, expire_on_commit=False)
+
+
+@pytest.fixture(autouse=True)
+async def _truncate_identity_tables(
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    """每个测试前清空 identity 业务表（保留 permission 种子）。"""
+    async with session_factory() as s:
+        await s.execute(text(
+            "TRUNCATE identity.member_role, identity.role_permission, identity.role, "
+            "identity.tenant_member, identity.audit_log, identity.\"user\", "
+            "identity.tenant, identity.\"platform_admin\" CASCADE"
+        ))
+        await s.commit()
+
+
+@pytest.fixture
+async def client(migrated_db: str) -> AsyncIterator[AsyncClient]:
+    # 延迟导入：避免在 collection 阶段把 identity 模型注册进共享 Base.metadata，
+    # 影响其他测试目录的 create_all。
+    from lms_identity.main import app
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
+        yield c
+    engine = getattr(app.state, "engine", None)
+    if engine is not None:
+        await engine.dispose()
+    app.state.engine = None
+    app.state.session_factory = None
+
+
+@pytest.fixture
+async def platform_token(
+    client: AsyncClient, session_factory: async_sessionmaker[AsyncSession]
+) -> str:
+    async with session_factory() as s:
+        await s.execute(
+            text(
+                'INSERT INTO identity."platform_admin" '
+                "(id, email, password_hash, name) "
+                "VALUES (:id, :email, :hash, :name)"
+            ),
+            {
+                "id": uuid4(),
+                "email": PLATFORM_ADMIN_EMAIL,
+                "hash": hash_password(ACME_PASSWORD),
+                "name": "Root",
+            },
+        )
+        await s.commit()
+    r = await client.post(
+        "/api/v1/platform/auth/login",
+        json={"email": PLATFORM_ADMIN_EMAIL, "password": ACME_PASSWORD},
+    )
+    assert r.status_code == 200, r.text
+    return str(r.json()["access_token"])
+
+
+@pytest.fixture
+async def provisioned_tenant(
+    client: AsyncClient, platform_token: str
+) -> dict[str, Any]:
+    r = await client.post(
+        "/api/v1/platform/tenants",
+        headers={"Authorization": f"Bearer {platform_token}"},
+        json=ACME_BODY,
+    )
+    assert r.status_code == 201, r.text
+    data: dict[str, Any] = r.json()
+    return data
+
+
+@pytest.fixture
+async def tenant_admin_token(
+    client: AsyncClient, provisioned_tenant: dict[str, Any]
+) -> str:
+    r = await client.post(
+        "/api/v1/auth/login",
+        json={
+            "email": "boss@acme.test",
+            "password": ACME_PASSWORD,
+            "tenant_slug": "acme",
+        },
+    )
+    assert r.status_code == 200, r.text
+    return str(r.json()["access_token"])
