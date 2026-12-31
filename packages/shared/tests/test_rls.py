@@ -16,10 +16,12 @@ from testcontainers.community.postgres import PostgresContainer
 TENANT_A, TENANT_B = uuid4(), uuid4()
 APP_LOGIN = "app_login"
 APP_PASSWORD = "app_login_pw"
+APP_MEMBER = "app_member"
+APP_MEMBER_PASSWORD = "app_member_pw"
 
 
 async def _prepare_schema(pg_url: str) -> None:
-    engine = create_engine(pg_url)
+    engine = create_engine(pg_url, enforce_rls_role=False)
     async with engine.begin() as conn:
         await conn.execute(text("CREATE SCHEMA demo"))
         await conn.execute(
@@ -46,6 +48,15 @@ async def _prepare_schema(pg_url: str) -> None:
         )
         await conn.execute(text("GRANT USAGE ON SCHEMA demo TO app_login"))
         await conn.execute(text("GRANT SELECT ON demo.item TO app_login"))
+        await conn.execute(
+            text("CREATE ROLE app_member LOGIN PASSWORD 'app_member_pw'")
+        )
+        grant_sql = (
+            await conn.execute(
+                text("SELECT format('GRANT %I TO app_member', current_user)")
+            )
+        ).scalar_one()
+        await conn.execute(text(grant_sql))
     await engine.dispose()
 
 
@@ -57,10 +68,14 @@ def pg_url() -> Iterator[str]:
         yield url
 
 
-def _login_url(pg_url: str) -> str:
+def _role_url(pg_url: str, username: str, password: str) -> str:
     return make_url(pg_url).set(
-        username=APP_LOGIN, password=APP_PASSWORD
+        username=username, password=password
     ).render_as_string(hide_password=False)
+
+
+def _login_url(pg_url: str) -> str:
+    return _role_url(pg_url, APP_LOGIN, APP_PASSWORD)
 
 
 @pytest.mark.asyncio
@@ -79,11 +94,32 @@ async def test_rls_filters_other_tenant_rows(pg_url: str) -> None:
 
 @pytest.mark.asyncio
 async def test_assert_rls_role_rejects_superuser(pg_url: str) -> None:
-    engine = create_engine(pg_url)
+    engine = create_engine(pg_url, enforce_rls_role=False)
     factory = create_session_factory(engine)
+    superuser = make_url(pg_url).username
     async with factory() as session:
-        with pytest.raises(RuntimeError, match="superuser"):
+        with pytest.raises(RuntimeError, match=superuser):
             await assert_rls_role(session)
+    await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_connect_rejects_superuser_role(pg_url: str) -> None:
+    superuser = make_url(pg_url).username
+    engine = create_engine(pg_url)
+    with pytest.raises(RuntimeError, match=superuser):
+        async with engine.connect():
+            pass
+    await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_connect_rejects_role_member_of_superuser(pg_url: str) -> None:
+    superuser = make_url(pg_url).username
+    engine = create_engine(_role_url(pg_url, APP_MEMBER, APP_MEMBER_PASSWORD))
+    with pytest.raises(RuntimeError, match=superuser):
+        async with engine.connect():
+            pass
     await engine.dispose()
 
 

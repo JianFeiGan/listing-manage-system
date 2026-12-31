@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 @pytest.fixture
 async def factory(pg_url: str) -> AsyncIterator[async_sessionmaker[AsyncSession]]:
-    engine = create_engine(pg_url)
+    engine = create_engine(pg_url, enforce_rls_role=False)
     async with engine.begin() as conn:
         await conn.execute(text("CREATE SCHEMA IF NOT EXISTS shared"))
         await conn.run_sync(Base.metadata.create_all)
