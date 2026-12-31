@@ -260,11 +260,23 @@ async def test_anonymous_rate_limit_keys_by_x_real_ip(client, upstream, monkeypa
 async def test_admin_tokens_for_different_admins_have_separate_buckets(
     client, upstream, monkeypatch
 ) -> None:
-    from conftest import _sign
-
     monkeypatch.setenv("RATE_LIMIT_PER_MINUTE", "1")
-    token_a = _sign({"sub": str(uuid4()), "scope": "platform", "type": "access"})
-    token_b = _sign({"sub": str(uuid4()), "scope": "platform", "type": "access"})
+    now = datetime.now(UTC)
+
+    def admin_token() -> str:
+        return jwt.encode(
+            {
+                "sub": str(uuid4()),
+                "scope": "platform",
+                "type": "access",
+                "iat": now,
+                "exp": now + timedelta(minutes=5),
+            },
+            os.environ["JWT_SECRET"],
+            algorithm="HS256",
+        )
+
+    token_a, token_b = admin_token(), admin_token()
 
     def hdr(token: str) -> dict[str, str]:
         return {"Authorization": f"Bearer {token}", "X-Real-IP": "203.0.113.1"}

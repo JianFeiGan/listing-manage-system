@@ -1,10 +1,10 @@
 from __future__ import annotations
 
 import asyncio
+import subprocess
+import sys
 from pathlib import Path
 
-from alembic import command
-from alembic.config import Config
 from sqlalchemy import text
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import create_async_engine
@@ -13,14 +13,14 @@ from testcontainers.community.postgres import PostgresContainer
 
 ROOT = Path(__file__).resolve().parents[2]
 APP_DB_USER = "app_user"
-APP_DB_PASSWORD = "app_user_pw"
+APP_DB_PASSWORD = "password"
 
 # 同一共享库依次执行 shared / identity / worker / plugin-runner 迁移
-MIGRATIONS = (
-    ("packages/shared/alembic.ini", "packages/shared/alembic"),
-    ("services/identity/alembic.ini", "services/identity/alembic"),
-    ("services/worker/alembic.ini", "services/worker/alembic"),
-    ("services/plugin-runner/alembic.ini", "services/plugin-runner/alembic"),
+MIGRATION_INIS = (
+    "packages/shared/alembic.ini",
+    "services/identity/alembic.ini",
+    "services/worker/alembic.ini",
+    "services/plugin-runner/alembic.ini",
 )
 
 
@@ -126,10 +126,12 @@ def test_all_services_migrate_on_one_database_with_app_user_grants(
         monkeypatch.setenv("JWT_SECRET", "contract-test-secret")
 
         asyncio.run(_create_app_role(admin_url))
-        for ini_path, script_path in MIGRATIONS:
-            config = Config(str(ROOT / ini_path))
-            config.set_main_option("script_location", str(ROOT / script_path))
-            command.upgrade(config, "head")
+        # 用子进程执行 alembic，避免 alembic env 污染本进程的 metadata 与日志配置
+        for ini_path in MIGRATION_INIS:
+            subprocess.run(
+                [sys.executable, "-m", "alembic", "-c", str(ROOT / ini_path), "upgrade", "head"],
+                check=True,
+            )
 
         asyncio.run(_assert_app_user_grants(admin_url))
         asyncio.run(_assert_version_tables(admin_url))

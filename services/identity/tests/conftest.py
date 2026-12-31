@@ -1,13 +1,13 @@
 import asyncio
 import os
+import subprocess
+import sys
 from collections.abc import AsyncIterator, Iterator
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
 import pytest
-from alembic import command
-from alembic.config import Config
 from httpx import ASGITransport, AsyncClient
 from lms_identity.security import hash_password
 from sqlalchemy import text
@@ -88,13 +88,21 @@ def migrated_db(pg_url: str) -> Iterator[str]:
     previous = {key: os.environ.get(key) for key in env}
     os.environ.update(env)
     try:
-        # identity 业务事件写入 shared.outbox，先升级共享 schema 迁移
-        shared_config = Config(str(SHARED_DIR / "alembic.ini"))
-        shared_config.set_main_option("script_location", str(SHARED_DIR / "alembic"))
-        command.upgrade(shared_config, "head")
-        config = Config(str(IDENTITY_DIR / "alembic.ini"))
-        config.set_main_option("script_location", str(IDENTITY_DIR / "alembic"))
-        command.upgrade(config, "head")
+        # 用子进程执行迁移：避免 alembic env / fileConfig 污染本进程的 metadata 与日志配置。
+        # identity 业务事件写入 shared.outbox，先升级共享 schema 迁移。
+        for ini_dir in (SHARED_DIR, IDENTITY_DIR):
+            subprocess.run(
+                [
+                    sys.executable,
+                    "-m",
+                    "alembic",
+                    "-c",
+                    str(ini_dir / "alembic.ini"),
+                    "upgrade",
+                    "head",
+                ],
+                check=True,
+            )
         # 迁移后用超级用户创建受限角色，并让应用服务使用受限角色连接（RLS 生效）
         asyncio.run(_create_app_role(pg_url))
         app_url = (
