@@ -6,6 +6,7 @@ dependencies = [
   "lms-shared",
   "aio-pika>=9",
   "sqlalchemy[asyncio]>=2",
+  "alembic>=1.13",
 ]
 
 [dependency-groups]

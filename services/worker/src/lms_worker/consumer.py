@@ -25,6 +25,7 @@ EVENTS_EXCHANGE = "lms.events"
 WORKER_QUEUE = "lms.events.worker"
 RETRY_EXCHANGE = "lms.events.retry"
 RETRY_QUEUE = "lms.events.worker.retry"
+DEAD_EXCHANGE = "lms.events.dlx"
 DEAD_QUEUE = "lms.events.dead"
 
 RetryPublisher = Callable[[EventEnvelope, float], Awaitable[None]]
@@ -93,18 +94,27 @@ class RabbitMQPublisher:
         )
 
     async def publish_retry(self, env: EventEnvelope, delay: float) -> None:
-        """投递到重试队列，过期后经 DLX 回到 lms.events 重新分发。"""
-        exchange = await self._channel.get_exchange(RETRY_EXCHANGE)
+        """投递到重试队列，过期后经 DLX 回到 lms.events 重新分发。
+
+        routing key = event_type（发布侧约定）；exchange 声明幂等，不依赖外部先声明。
+        """
+        exchange = await self._channel.declare_exchange(
+            RETRY_EXCHANGE, aio_pika.ExchangeType.TOPIC, durable=True
+        )
         await exchange.publish(
             self._build_message(env, expiration_ms=int(delay * 1000)),
             routing_key=env.event_type,
         )
 
     async def publish_dead(self, env: EventEnvelope) -> None:
-        """投递到死信队列 lms.events.dead。"""
-        await self._channel.default_exchange.publish(
-            self._build_message(env), routing_key=DEAD_QUEUE
+        """投递到死信 topic exchange（lms.events.dlx），routing key = event_type。
+
+        死信队列 lms.events.dead 以 # 绑定该 exchange，保留按 event_type 路由/重放的语义。
+        """
+        exchange = await self._channel.declare_exchange(
+            DEAD_EXCHANGE, aio_pika.ExchangeType.TOPIC, durable=True
         )
+        await exchange.publish(self._build_message(env), routing_key=env.event_type)
 
 
 class EventConsumer:
@@ -233,7 +243,11 @@ class EventConsumer:
                 await self._retry_publisher(env, delay)
 
     async def consume_forever(self, rabbitmq_url: str, *, prefetch_count: int = 10) -> None:
-        """连接 RabbitMQ 并持续消费 lms.events.worker 队列。"""
+        """连接 RabbitMQ 并持续消费 lms.events.worker 队列。
+
+        路由约定：发布侧以 event_type 作为 routing key；worker 单队列以 # 绑定
+        lms.events 消费全部事件类型（未知类型由 handle 走重试/死信，失败显形）。
+        """
         connection = await aio_pika.connect_robust(rabbitmq_url)
         async with connection:
             channel = await connection.channel()
@@ -250,6 +264,16 @@ class EventConsumer:
 
     @staticmethod
     async def _declare_topology(channel: aio_pika.abc.AbstractChannel) -> None:
+        """声明事件、重试、死信拓扑。
+
+        路由约定：发布侧 routing key = event_type。
+        - worker_queue 以 # 绑定 lms.events：单队列消费所有事件类型；未知 event_type
+          由 handle 抛 LookupError 走重试/死信，不会静默丢弃。
+        - retry_queue 以 # 绑定专用 retry exchange：所有重试消息进同一延迟队列，
+          per-message TTL 过期后经 x-dead-letter-exchange 回到 lms.events，
+          原 routing key（event_type）保留并重新路由到 worker_queue。
+        - dead_queue 以 # 绑定死信 topic exchange lms.events.dlx，保留按 event_type 路由。
+        """
         events_exchange = await channel.declare_exchange(
             EVENTS_EXCHANGE, aio_pika.ExchangeType.TOPIC, durable=True
         )
@@ -266,7 +290,11 @@ class EventConsumer:
         )
         await retry_queue.bind(retry_exchange, routing_key="#")
 
-        await channel.declare_queue(DEAD_QUEUE, durable=True)
+        dead_exchange = await channel.declare_exchange(
+            DEAD_EXCHANGE, aio_pika.ExchangeType.TOPIC, durable=True
+        )
+        dead_queue = await channel.declare_queue(DEAD_QUEUE, durable=True)
+        await dead_queue.bind(dead_exchange, routing_key="#")
 
     async def _on_message(self, message: aio_pika.abc.AbstractIncomingMessage) -> None:
         async with message.process(requeue=False):

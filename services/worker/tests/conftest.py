@@ -1,12 +1,18 @@
 from __future__ import annotations
 
 import asyncio
+import os
 from collections.abc import AsyncIterator, Iterator
+from pathlib import Path
 
 import pytest
-from lms_worker.consumer import EventConsumer, WorkerBase
+from alembic import command
+from alembic.config import Config
+from lms_shared.db import create_engine, create_session_factory
+from lms_worker.consumer import EventConsumer
 from lms_worker.handlers import HANDLERS
 from sqlalchemy import text
+from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import (
     AsyncSession,
     async_sessionmaker,
@@ -14,6 +20,29 @@ from sqlalchemy.ext.asyncio import (
 )
 from sqlalchemy.pool import NullPool
 from testcontainers.community.postgres import PostgresContainer
+
+WORKER_DIR = Path(__file__).resolve().parents[1]
+APP_DB_USER = "app_user"
+APP_DB_PASSWORD = "worker-app-password"
+
+
+async def _create_app_role(admin_url: str) -> None:
+    """创建受 RLS 角色校验约束的受限应用角色并授予 worker schema 读写权限。"""
+    engine = create_async_engine(admin_url, poolclass=NullPool)
+    try:
+        async with engine.begin() as conn:
+            await conn.execute(
+                text(f"CREATE ROLE {APP_DB_USER} LOGIN PASSWORD '{APP_DB_PASSWORD}'")
+            )
+            await conn.execute(text(f"GRANT USAGE ON SCHEMA worker TO {APP_DB_USER}"))
+            await conn.execute(
+                text(
+                    "GRANT SELECT, INSERT, UPDATE, DELETE, TRUNCATE ON ALL TABLES "
+                    f"IN SCHEMA worker TO {APP_DB_USER}"
+                )
+            )
+    finally:
+        await engine.dispose()
 
 
 @pytest.fixture(scope="session")
@@ -23,27 +52,46 @@ def pg_url() -> Iterator[str]:
 
 
 @pytest.fixture(scope="session")
-def worker_db(pg_url: str) -> Iterator[str]:
-    """创建 worker schema 与 worker 表。"""
+def migrated_db(pg_url: str) -> Iterator[str]:
+    """设置最小环境变量、把 worker 迁移升级到 head，并改用受限角色连接。"""
+    env = {
+        "DATABASE_URL": pg_url,
+        "REDIS_URL": "redis://localhost:6379/0",
+        "RABBITMQ_URL": "amqp://guest:guest@localhost:5672/",
+        "JWT_SECRET": "worker-test-jwt-secret",
+    }
+    previous = {key: os.environ.get(key) for key in env}
+    os.environ.update(env)
+    try:
+        config = Config(str(WORKER_DIR / "alembic.ini"))
+        config.set_main_option("script_location", str(WORKER_DIR / "alembic"))
+        command.upgrade(config, "head")
+        asyncio.run(_create_app_role(pg_url))
+        app_url = (
+            make_url(pg_url)
+            .set(username=APP_DB_USER, password=APP_DB_PASSWORD)
+            .render_as_string(hide_password=False)
+        )
+        yield app_url
+    finally:
+        for key, value in previous.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
 
-    async def _create_schema() -> None:
-        engine = create_async_engine(pg_url, poolclass=NullPool)
-        try:
-            async with engine.begin() as conn:
-                await conn.execute(text("CREATE SCHEMA IF NOT EXISTS worker"))
-                await conn.run_sync(WorkerBase.metadata.create_all)
-        finally:
-            await engine.dispose()
 
-    asyncio.run(_create_schema())
-    yield pg_url
-
-
-@pytest.fixture(scope="session")
-def session_factory(worker_db: str) -> async_sessionmaker[AsyncSession]:
-    # 每个测试使用独立事件循环，NullPool 避免跨 loop 复用 asyncpg 连接
-    engine = create_async_engine(worker_db, poolclass=NullPool)
-    return async_sessionmaker(engine, expire_on_commit=False)
+@pytest.fixture
+async def session_factory(
+    migrated_db: str,
+) -> AsyncIterator[async_sessionmaker[AsyncSession]]:
+    # 每个测试使用独立事件循环与独立引擎，避免跨 loop 复用 asyncpg 连接；
+    # create_engine 默认 enforce_rls_role=True，校验受限角色 app_user 无法绕过 RLS
+    engine = create_engine(migrated_db)
+    try:
+        yield create_session_factory(engine)
+    finally:
+        await engine.dispose()
 
 
 @pytest.fixture
