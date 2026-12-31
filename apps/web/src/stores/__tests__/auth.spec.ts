@@ -76,4 +76,47 @@ describe('auth store', () => {
       tenant_slug: 'acme',
     })
   })
+
+  it('initializes state from existing localStorage tokens', () => {
+    storage.setItem('lms_access_token', 'saved-access')
+    storage.setItem('lms_refresh_token', 'saved-refresh')
+    const store = useAuthStore()
+    expect(store.accessToken).toBe('saved-access')
+    expect(store.refreshToken).toBe('saved-refresh')
+  })
+
+  it('does not crash when localStorage throws on read or write', async () => {
+    vi.stubGlobal('localStorage', {
+      getItem: () => {
+        throw new DOMException('denied', 'SecurityError')
+      },
+      setItem: () => {
+        throw new DOMException('full', 'QuotaExceededError')
+      },
+      removeItem: () => {
+        throw new DOMException('denied', 'SecurityError')
+      },
+    })
+    const store = useAuthStore()
+    expect(store.accessToken).toBe('')
+
+    vi.spyOn(apiClient, 'post').mockResolvedValue({
+      data: { access_token: 'tok', refresh_token: 'ref', token_type: 'bearer' },
+    })
+    await expect(store.login('a@acme.com', 'secret123')).resolves.toBeUndefined()
+    expect(store.accessToken).toBe('tok')
+    expect(() => store.logout()).not.toThrow()
+  })
+
+  it('works when localStorage global is undefined', async () => {
+    vi.stubGlobal('localStorage', undefined)
+    const store = useAuthStore()
+    expect(store.accessToken).toBe('')
+    vi.spyOn(apiClient, 'post').mockResolvedValue({
+      data: { access_token: 'tok', refresh_token: 'ref', token_type: 'bearer' },
+    })
+    await store.login('a@acme.com', 'secret123')
+    expect(store.accessToken).toBe('tok')
+    expect(() => store.logout()).not.toThrow()
+  })
 })

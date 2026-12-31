@@ -5,16 +5,25 @@ const ACCESS_TOKEN_KEY = 'lms_access_token'
 const REFRESH_TOKEN_KEY = 'lms_refresh_token'
 
 function readStorage(key: string): string {
-  // 非浏览器环境（如未来 SSR）下 localStorage 不存在
-  return typeof localStorage !== 'undefined' ? (localStorage.getItem(key) ?? '') : ''
+  try {
+    // 非浏览器环境（如未来 SSR）下 localStorage 不存在
+    return typeof localStorage !== 'undefined' ? (localStorage.getItem(key) ?? '') : ''
+  } catch {
+    // 隐私模式等禁用存储场景（SecurityError）下降级为内存态，不影响初始化
+    return ''
+  }
 }
 
 function writeStorage(key: string, value: string): void {
   if (typeof localStorage === 'undefined') return
-  if (value) {
-    localStorage.setItem(key, value)
-  } else {
-    localStorage.removeItem(key)
+  try {
+    if (value) {
+      localStorage.setItem(key, value)
+    } else {
+      localStorage.removeItem(key)
+    }
+  } catch {
+    // QuotaExceededError / SecurityError 不阻断登录或登出
   }
 }
 
