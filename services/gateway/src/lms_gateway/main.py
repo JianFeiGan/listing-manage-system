@@ -2,12 +2,15 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from uuid import uuid4
 
 import httpx
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, Response
+from lms_shared.context import get_context, set_context
 from lms_shared.errors import AppError
+from lms_shared.logging import configure_logging
 from lms_shared.observability import setup_observability
 from redis.asyncio import Redis
 
@@ -15,7 +18,14 @@ from lms_gateway.auth import PUBLIC_PATHS, TokenPayload, verify_token
 from lms_gateway.rate_limit import check_rate_limit
 from lms_gateway.settings import GatewaySettings, get_settings
 
-_IDENTITY_HEADERS = ("X-User-Id", "X-Tenant-Id", "X-Platform-Admin-Id")
+# 需剥离的客户端可伪造头：身份头由网关注入，trace 头由网关重写
+_STRIPPED_HEADERS = (
+    "X-User-Id",
+    "X-Tenant-Id",
+    "X-Platform-Admin-Id",
+    "traceparent",
+    "X-Trace-Id",
+)
 
 # 转发响应时剔除 hop-by-hop 头及已由 httpx 解压/重算的头
 _EXCLUDED_RESPONSE_HEADERS = {
@@ -41,11 +51,25 @@ def _get_redis(app: FastAPI, settings: GatewaySettings) -> Redis:
     return client
 
 
+def _is_trace_id_32_hex(trace_id: str) -> bool:
+    """W3C traceparent 要求 trace-id 为 32 位十六进制。"""
+    if len(trace_id) != 32:
+        return False
+    try:
+        int(trace_id, 16)
+    except ValueError:
+        return False
+    return True
+
+
 def _build_upstream_headers(
-    request: Request, payload: TokenPayload | None, request_id: str
+    request: Request,
+    payload: TokenPayload | None,
+    request_id: str,
+    trace_id: str,
 ) -> dict[str, str]:
     headers = httpx.Headers(dict(request.headers))
-    for name in _IDENTITY_HEADERS:
+    for name in _STRIPPED_HEADERS:
         if name in headers:
             del headers[name]
 
@@ -58,11 +82,16 @@ def _build_upstream_headers(
                 headers["X-Tenant-Id"] = str(payload.tenant_id)
 
     headers["X-Request-Id"] = request_id
+    headers["X-Trace-Id"] = trace_id
+    # 32 位 hex trace_id 生成网关自己的 traceparent（新 span-id），不再透传客户端 traceparent
+    if _is_trace_id_32_hex(trace_id):
+        headers["traceparent"] = f"00-{trace_id}-0000000000000001-01"
     return dict(headers.items())
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    configure_logging("gateway")
     yield
     client: Redis | None = getattr(app.state, "redis", None)
     if client is not None:
@@ -104,13 +133,39 @@ def create_app() -> FastAPI:
         payload: TokenPayload | None = None
         if path not in PUBLIC_PATHS:
             payload = verify_token(request.headers.get("Authorization"), settings)
+            # 认证通过后把租户/用户写入请求上下文，供结构化日志等使用
+            ctx = get_context()
+            if ctx is not None:
+                if payload.tenant_id is not None:
+                    set_context(
+                        replace(ctx, tenant_id=payload.tenant_id, user_id=payload.sub)
+                    )
+                else:
+                    set_context(replace(ctx, user_id=payload.sub))
 
-        request_id = request.headers.get("X-Request-Id") or str(uuid4())
-        subject = (
-            str(payload.tenant_id)
-            if payload is not None and payload.tenant_id is not None
-            else (request.client.host if request.client is not None else "unknown")
+        ctx = get_context()
+        request_id = (
+            ctx.request_id
+            if ctx is not None
+            else (request.headers.get("X-Request-Id") or str(uuid4()))
         )
+        trace_id = (
+            ctx.trace_id
+            if ctx is not None
+            else (request.headers.get("X-Trace-Id") or uuid4().hex)
+        )
+        # 网关应部署在 nginx 之后（nginx 强制覆盖 X-Real-IP=$remote_addr）；直连仅限本地开发
+        client_ip = request.headers.get("X-Real-IP") or (
+            request.client.host if request.client is not None else "unknown"
+        )
+        if payload is not None:
+            subject = (
+                str(payload.tenant_id)
+                if payload.tenant_id is not None
+                else f"admin:{payload.sub}"
+            )
+        else:
+            subject = client_ip
         allowed, retry_after = await check_rate_limit(
             _get_redis(request.app, settings),
             subject=subject,
@@ -126,7 +181,7 @@ def create_app() -> FastAPI:
         target = settings.identity_url.rstrip("/") + path
         if request.url.query:
             target = f"{target}?{request.url.query}"
-        headers = _build_upstream_headers(request, payload, request_id)
+        headers = _build_upstream_headers(request, payload, request_id, trace_id)
         body = await request.body()
 
         async with httpx.AsyncClient(timeout=30.0) as http_client:

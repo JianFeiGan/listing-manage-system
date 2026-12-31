@@ -25,12 +25,14 @@ def _http_requests_counter() -> Counter:
     return _HTTP_REQUESTS
 
 
-def _parse_trace_id(traceparent: str | None) -> str:
-    """从 traceparent 头取 trace_id，缺失或非法时生成新的。"""
+def _parse_trace_id(traceparent: str | None, trace_header: str | None = None) -> str:
+    """取 trace_id：合法 traceparent 优先，其次上游 X-Trace-Id，否则生成新的。"""
     if traceparent:
         parts = traceparent.split("-")
         if len(parts) >= 4 and parts[1]:
             return parts[1]
+    if trace_header and trace_header.strip():
+        return trace_header.strip()
     return uuid4().hex
 
 
@@ -46,7 +48,9 @@ def setup_observability(app: FastAPI, service_name: str) -> None:
         request: Request, call_next: RequestResponseEndpoint
     ) -> Response:
         request_id = request.headers.get("X-Request-Id") or str(uuid4())
-        trace_id = _parse_trace_id(request.headers.get("traceparent"))
+        trace_id = _parse_trace_id(
+            request.headers.get("traceparent"), request.headers.get("X-Trace-Id")
+        )
         token = set_context(RequestContext(request_id=request_id, trace_id=trace_id))
         status = 500
         try:

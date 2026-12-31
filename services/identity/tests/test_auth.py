@@ -99,3 +99,28 @@ async def test_cli_creates_platform_admin(
         ).one()
     assert row.email == "ops@lms.test"
     assert row.name == "Ops"
+
+
+@pytest.mark.asyncio
+async def test_get_current_user_enriches_request_context(migrated_db: str) -> None:
+    from lms_identity.deps import get_current_user
+    from lms_shared.context import RequestContext, get_context, reset_context, set_context
+
+    user_id, tenant_id = uuid4(), uuid4()
+    token = security.create_access_token(
+        user_id=user_id, tenant_id=tenant_id, permissions=["audit:read"]
+    )
+    ctx_token = set_context(RequestContext(request_id="r1", trace_id="t1"))
+    try:
+        current = get_current_user(authorization=f"Bearer {token}")
+        ctx = get_context()
+        assert ctx is not None
+        assert ctx.tenant_id == tenant_id
+        assert ctx.user_id == user_id
+        assert ctx.request_id == "r1"
+        assert ctx.trace_id == "t1"
+        assert current.user_id == user_id
+        assert current.tenant_id == tenant_id
+    finally:
+        reset_context(ctx_token)
+    assert get_context() is None

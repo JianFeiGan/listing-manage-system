@@ -190,3 +190,25 @@ async def test_run_relay_forever_publishes_then_stops(
     published = channel.exchanges["lms.events"].published
     assert len(published) == 1
     assert published[0][1] == "identity.tenant.registered"
+
+
+@pytest.mark.asyncio
+async def test_lifespan_tolerates_broker_down_and_disposes_engine(
+    migrated_db: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from lms_identity import relay as relay_module
+    from lms_identity.main import app
+
+    attempts: list[str] = []
+
+    async def broken_connect(url: str) -> object:
+        attempts.append(url)
+        raise RuntimeError("broker down")
+
+    monkeypatch.setattr(relay_module.aio_pika, "connect_robust", broken_connect)
+    async with app.router.lifespan_context(app):
+        await asyncio.sleep(0.05)
+    # 启动不阻塞、后台重试失败被记录；关闭后引擎释放
+    assert attempts
+    assert getattr(app.state, "engine", None) is None
+    assert getattr(app.state, "session_factory", None) is None

@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Annotated
 from uuid import UUID
 
 from fastapi import Depends, Header
+from lms_shared.context import get_context, set_context
 from lms_shared.errors import PermissionDeniedError, UnauthenticatedError
 
 from lms_identity.security import decode_token, parse_bearer_token
@@ -30,11 +31,16 @@ def get_current_user(
     payload = decode_token(parse_bearer_token(authorization))
     if payload.type != "access" or payload.scope is not None or payload.tenant_id is None:
         raise UnauthenticatedError("需要有效的访问令牌")
-    return CurrentUser(
+    current = CurrentUser(
         user_id=payload.sub,
         tenant_id=payload.tenant_id,
         permissions=tuple(payload.permissions),
     )
+    # 把认证后的租户/用户写入请求上下文（中间件请求结束时重置回 None）
+    ctx = get_context()
+    if ctx is not None:
+        set_context(replace(ctx, tenant_id=current.tenant_id, user_id=current.user_id))
+    return current
 
 
 def require_permission(code: str) -> Callable[[CurrentUser], CurrentUser]:

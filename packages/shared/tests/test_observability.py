@@ -56,6 +56,35 @@ def test_missing_or_malformed_traceparent_generates_trace_id() -> None:
     assert len(empty_segment.headers["X-Trace-Id"]) == 32
 
 
+def test_x_trace_id_header_fallback_when_traceparent_missing_or_invalid() -> None:
+    """traceparent 缺失或非法时回退到 X-Trace-Id；两者都缺失时生成 32 位随机 hex。"""
+    app = FastAPI()
+    setup_observability(app, "demo-trace-fallback")
+
+    @app.get("/ping")
+    def ping():
+        return {"ok": True}
+
+    client = TestClient(app)
+    fallback = client.get("/ping", headers={"X-Trace-Id": "  upstream-trace-1  "})
+    assert fallback.headers["X-Trace-Id"] == "upstream-trace-1"
+
+    override = client.get(
+        "/ping",
+        headers={"traceparent": "malformed", "X-Trace-Id": "fallback-trace"},
+    )
+    assert override.headers["X-Trace-Id"] == "fallback-trace"
+
+    priority = client.get(
+        "/ping",
+        headers={"traceparent": "00-validtrace-abc-01", "X-Trace-Id": "should-not-win"},
+    )
+    assert priority.headers["X-Trace-Id"] == "validtrace"
+
+    empty_header = client.get("/ping", headers={"X-Trace-Id": "   "})
+    assert len(empty_header.headers["X-Trace-Id"]) == 32
+
+
 def test_context_propagation_and_request_id() -> None:
     app = FastAPI()
     setup_observability(app, "demo-ctx")
