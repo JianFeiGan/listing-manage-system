@@ -8,6 +8,7 @@ import httpx
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, Response
 from lms_shared.errors import AppError
+from lms_shared.observability import setup_observability
 from redis.asyncio import Redis
 
 from lms_gateway.auth import PUBLIC_PATHS, TokenPayload, verify_token
@@ -71,6 +72,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
 def create_app() -> FastAPI:
     application = FastAPI(title="lms-gateway", lifespan=lifespan)
+    setup_observability(application, "gateway")
 
     @application.exception_handler(AppError)
     async def _handle_app_error(request: Request, exc: AppError) -> JSONResponse:

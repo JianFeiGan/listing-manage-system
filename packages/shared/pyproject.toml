@@ -10,6 +10,7 @@ dependencies = [
   "aio-pika>=9",
   "argon2-cffi>=23",
   "pyjwt>=2",
+  "prometheus-client>=0.20",
 ]
 
 [dependency-groups]
