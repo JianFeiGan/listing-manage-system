@@ -6,7 +6,7 @@
 |---|---|
 | 设计文档 | `docs/superpowers/specs/YYYY-MM-DD-<topic>-design.md` |
 | 需求 | `docs/project/requirements/` |
-| 实施计划 | `docs/project/plans/YYYY-MM-DD-<topic>-plan.md` |
+| 实施计划 | `docs/superpowers/plans/YYYY-MM-DD-<topic>.md` |
 | ADR | `docs/project/adr/NNNN-<title>.md` |
 | 评审 / 复盘 | `docs/project/reviews/` |
 | 规范 | `docs/standards/` |
