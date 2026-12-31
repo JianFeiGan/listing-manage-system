@@ -1,0 +1,68 @@
+import re
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def test_compose_has_core_dependencies() -> None:
+    text = (ROOT / "infra" / "docker-compose.yml").read_text(encoding="utf-8")
+    for name in ("postgres", "redis", "rabbitmq"):
+        assert name in text
+
+
+def test_every_service_has_dockerfile() -> None:
+    for svc in ("identity", "gateway", "worker", "plugin-runner"):
+        assert (ROOT / "services" / svc / "Dockerfile").exists()
+
+
+def test_nginx_reverse_proxies_api_to_gateway() -> None:
+    text = (ROOT / "infra" / "nginx" / "nginx.conf").read_text(encoding="utf-8")
+    assert "/api/" in text
+    assert "gateway" in text
+
+
+def _compose_service_block(text: str, name: str) -> str:
+    """提取 compose 文本中指定服务的顶层配置块（不依赖 YAML 解析库）。"""
+    lines = text.splitlines()
+    start = next(i for i, line in enumerate(lines) if line == f"  {name}:")
+    end = len(lines)
+    for i in range(start + 1, len(lines)):
+        line = lines[i]
+        if line and not line.startswith("    ") and not line.lstrip().startswith("#"):
+            end = i
+            break
+    return "\n".join(lines[start:end])
+
+
+def test_nginx_blocks_internal_location() -> None:
+    text = (ROOT / "infra" / "nginx" / "nginx.conf").read_text(encoding="utf-8")
+    match = re.search(r"location\s+/internal/\s*\{[^}]*\}", text, re.DOTALL)
+    assert match is not None
+    assert "return 404" in match.group(0)
+
+
+def test_plugin_runner_not_published_and_not_referenced_in_nginx() -> None:
+    compose = (ROOT / "infra" / "docker-compose.yml").read_text(encoding="utf-8")
+    block = _compose_service_block(compose, "plugin-runner")
+    assert not re.search(r"(?m)^\s+ports\s*:", block)
+
+    nginx = (ROOT / "infra" / "nginx" / "nginx.conf").read_text(encoding="utf-8")
+    assert "plugin-runner" not in nginx
+
+
+def test_worker_dockerfile_runs_module_not_uvicorn() -> None:
+    text = (ROOT / "services" / "worker" / "Dockerfile").read_text(encoding="utf-8")
+    assert "lms_worker.main" in text
+    assert "uvicorn" not in text
+
+
+def test_dockerfiles_base_image_uv_sync_and_no_secrets() -> None:
+    for svc in ("identity", "gateway", "worker", "plugin-runner"):
+        text = (ROOT / "services" / svc / "Dockerfile").read_text(encoding="utf-8")
+        assert "python:3.12-slim" in text
+        assert "uv sync --frozen --no-dev" in text
+        for line in text.splitlines():
+            stripped = line.strip()
+            if stripped.startswith("COPY") and not stripped.startswith("COPY --from="):
+                assert ".env" not in stripped
+                assert "secret" not in stripped.lower()
