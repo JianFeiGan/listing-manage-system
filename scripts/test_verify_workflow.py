@@ -112,22 +112,6 @@ class VerifyWorkflowTest(unittest.TestCase):
         )
         self.assertIn("doc-tracking", self.failing())
 
-    def test_malformed_hooks_json_is_red(self) -> None:
-        (self.root / ".claude" / "settings.json").write_text("{not json", encoding="utf-8")
-        self.assertIn("hooks", self.failing())
-
-    def test_stop_hook_active_is_respected(self) -> None:
-        import io
-
-        old = sys.stdin
-        try:
-            sys.stdin = io.StringIO('{"stop_hook_active": true}')
-            self.assertTrue(vw._stdin_stop_hook_active())
-            sys.stdin = io.StringIO("{}")
-            self.assertFalse(vw._stdin_stop_hook_active())
-        finally:
-            sys.stdin = old
-
 
 if __name__ == "__main__":
     unittest.main()

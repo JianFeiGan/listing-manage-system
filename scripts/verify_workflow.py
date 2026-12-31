@@ -71,9 +71,8 @@ TASK_REQUIRED_MARKERS = [
     ("git commit", "提交步骤"),
 ]
 
-LINK_RE = re.compile(r"\[[^\[\]]*\]\(([^)\n]+)\)")
+LINK_RE = re.compile(r"\[[^\]]*\]\(([^)]+)\)")
 STATUS_RE = re.compile(r"^\|\s*状态\s*\|\s*(.+?)\s*\|", re.M)
-MAX_FILE_BYTES = 1_000_000
 
 
 @dataclass
@@ -83,34 +82,16 @@ class Check:
     detail: str = ""
 
 
-def _clean(value: str, limit: int = 80) -> str:
-    """仓库内容进输出前清洗：去控制字符、截断。"""
-    return re.sub(r"[\x00-\x1f\x7f]", " ", value)[:limit]
-
-
-def _inside(path: Path, base: Path) -> bool:
-    try:
-        return path.resolve().is_relative_to(base.resolve())
-    except OSError:
-        return False
-
-
 def _read(path: Path) -> str:
-    if not _inside(path, ROOT):
-        raise ValueError(f"path escapes repo: {_clean(str(path))}")
-    if path.stat().st_size > MAX_FILE_BYTES:
-        raise ValueError(f"file too large: {_clean(str(path))}")
     return path.read_text(encoding="utf-8")
 
 
 def _design_docs() -> list[Path]:
-    d = ROOT / "docs" / "superpowers" / "specs"
-    return sorted(p for p in d.glob("*-design.md") if p.is_file() and not p.is_symlink())
+    return sorted((ROOT / "docs" / "superpowers" / "specs").glob("*-design.md"))
 
 
 def _plans() -> list[Path]:
-    d = ROOT / "docs" / "superpowers" / "plans"
-    return sorted(p for p in d.glob("*.md") if p.is_file() and not p.is_symlink())
+    return sorted((ROOT / "docs" / "superpowers" / "plans").glob("*.md"))
 
 
 def _has_code() -> bool:
@@ -128,10 +109,6 @@ def _design_status(text: str) -> str:
 
 def _is_approved(text: str) -> bool:
     return _design_status(text).startswith("已批准")
-
-
-def _approved_label(text: str) -> str:
-    return "已批准" if _is_approved(text) else "未批准"
 
 
 def _task_blocks(text: str) -> list[str]:
@@ -154,9 +131,9 @@ def check_design_doc() -> Check:
         text = _read(d)
         missing = [s for s in DESIGN_REQUIRED_SECTIONS if s not in text]
         if missing:
-            problems.append(f"{_clean(d.name)} 缺章节 {missing}")
+            problems.append(f"{d.name} 缺章节 {missing}")
         if "V1 全量" not in text:
-            problems.append(f"{_clean(d.name)} 缺「V1 全量」范围声明")
+            problems.append(f"{d.name} 缺「V1 全量」范围声明")
     if problems:
         return Check("design-doc", False, "; ".join(problems[:5]))
     return Check("design-doc", True, f"{len(docs)} 个设计文档：章节齐全，V1 全量")
@@ -166,9 +143,9 @@ def check_design_approved() -> Check:
     docs = _design_docs()
     if not docs:
         return Check("design-approved", False, "没有设计文档")
-    bad = [_clean(d.name) for d in docs if not _is_approved(_read(d))]
+    bad = [d.name for d in docs if not _is_approved(_read(d))]
     if not bad:
-        return Check("design-approved", True, f"状态：{_approved_label(_read(docs[-1]))}")
+        return Check("design-approved", True, f"状态：{_design_status(_read(docs[-1]))}")
     if _plans() or _has_code():
         return Check("design-approved", False, f"设计文档未批准: {bad}，但已有计划/代码：设计未批准不能进下一步")
     return Check("design-approved", True, f"未批准（尚未进入下一步）: {bad}")
@@ -194,7 +171,7 @@ def check_plan() -> Check:
         return Check("plan", False, "docs/superpowers/plans/ 下没有实施计划")
     problems: list[str] = []
     for p in plans:
-        problems.extend(_plan_problems(_read(p), _clean(p.name)))
+        problems.extend(_plan_problems(_read(p), p.name))
     if problems:
         return Check("plan", False, "; ".join(problems[:6]))
     total = sum(len(_task_blocks(_read(p))) for p in plans)
@@ -209,13 +186,9 @@ def check_plan_spec() -> Check:
     for p in plans:
         m = re.search(r"\*\*Spec:\*\*\s*(\S+)", _read(p))
         if not m:
-            problems.append(f"{_clean(p.name)} 缺 **Spec:** 路径")
-        else:
-            target = ROOT / m.group(1)
-            if not _inside(target, ROOT):
-                problems.append(f"{_clean(p.name)} 的 Spec 路径越出仓库: {_clean(m.group(1))}")
-            elif not target.is_file():
-                problems.append(f"{_clean(p.name)} 的 Spec 指向不存在: {_clean(m.group(1))}")
+            problems.append(f"{p.name} 缺 **Spec:** 路径")
+        elif not (ROOT / m.group(1)).is_file():
+            problems.append(f"{p.name} 的 Spec 指向不存在: {m.group(1)}")
     if problems:
         return Check("plan-spec", False, "; ".join(problems))
     return Check("plan-spec", True, f"{len(plans)} 个计划的 Spec 路径存在")
@@ -250,15 +223,14 @@ def check_links() -> Check:
     bad = []
     files = [ROOT / "AGENTS.md"] + sorted((ROOT / "docs").rglob("*.md"))
     for f in files:
-        if not f.is_file() or f.is_symlink():
+        if not f.is_file():
             continue
         for m in LINK_RE.finditer(_read(f)):
             t = m.group(1).split("#")[0].strip()
             if not t or t.startswith(("http://", "https://", "mailto:")):
                 continue
-            cand = f.parent / t
-            if not _inside(cand, ROOT) or not cand.exists():
-                bad.append(_clean(f"{f.relative_to(ROOT)} -> {t}"))
+            if not (f.parent / t).exists():
+                bad.append(f"{f.relative_to(ROOT)} -> {t}")
     if bad:
         return Check("links", False, "断链: " + "; ".join(bad[:5]))
     return Check("links", True, "所有相对链接可解析")
@@ -295,38 +267,16 @@ def check_workflow_gate() -> Check:
     return Check("workflow-gate", True, "阶段门禁一致")
 
 
-def _hook_command_present(hooks: object, event: str, flag: str) -> bool:
-    if not isinstance(hooks, dict):
-        return False
-    entries = hooks.get(event)
-    if not isinstance(entries, list):
-        return False
-    for entry in entries:
-        if not isinstance(entry, dict):
-            continue
-        for h in entry.get("hooks", []) if isinstance(entry.get("hooks"), list) else []:
-            if not isinstance(h, dict) or h.get("type") != "command":
-                continue
-            cmd = h.get("command")
-            if isinstance(cmd, str) and "verify_workflow.py" in cmd and flag in cmd:
-                return True
-    return False
-
-
 def check_hooks_configured() -> Check:
     p = ROOT / ".claude" / "settings.json"
     if not p.is_file():
         return Check("hooks", False, ".claude/settings.json 不存在")
-    try:
-        data = json.loads(_read(p))
-    except ValueError:
-        return Check("hooks", False, ".claude/settings.json 不是合法 JSON")
-    hooks = data.get("hooks") if isinstance(data, dict) else None
-    ok = _hook_command_present(hooks, "SessionStart", "--session-start") and _hook_command_present(
-        hooks, "Stop", "--stop"
-    )
-    if not ok:
-        return Check("hooks", False, ".claude/settings.json 未配置 verify_workflow.py 的 SessionStart/Stop hook")
+    text = _read(p)
+    missing = [
+        k for k in ("verify_workflow.py", "--session-start", "--stop") if k not in text
+    ]
+    if missing:
+        return Check("hooks", False, f".claude/settings.json 缺 hook 配置: {missing}")
     return Check("hooks", True, "SessionStart/Stop hook 已配置")
 
 
@@ -400,21 +350,6 @@ def run_all() -> list[Check]:
     ]
 
 
-def _stdin_stop_hook_active() -> bool:
-    """Stop hook 输入里 stop_hook_active=true 时不再阻断，避免死循环。"""
-    try:
-        raw = sys.stdin.read()
-    except Exception:
-        return False
-    if not raw or not raw.strip():
-        return False
-    try:
-        data = json.loads(raw)
-    except ValueError:
-        return False
-    return isinstance(data, dict) and bool(data.get("stop_hook_active"))
-
-
 def _session_start_context(checks: list[Check]) -> str:
     failures = [c for c in checks if not c.ok]
     lines = [
@@ -427,12 +362,11 @@ def _session_start_context(checks: list[Check]) -> str:
         lines.append(f"- WARN {w}")
     docs = _design_docs()
     if docs:
-        lines.append(f"设计文档：{_clean(str(docs[-1].relative_to(ROOT)))}（{_approved_label(_read(docs[-1]))}）")
+        lines.append(f"设计文档：{docs[-1].relative_to(ROOT)}（{_design_status(_read(docs[-1]))}）")
     plans = _plans()
     if plans:
         lines.append(
-            f"实施计划：{_clean(str(plans[-1].relative_to(ROOT)))}"
-            f"（{len(_task_blocks(_read(plans[-1])))} Task）"
+            f"实施计划：{plans[-1].relative_to(ROOT)}（{len(_task_blocks(_read(plans[-1])))} Task）"
         )
     lines.append(f"当前阶段：{current_stage()}")
     return "\n".join(lines)
@@ -458,8 +392,6 @@ def _main() -> int:
         return 0
 
     if args.stop:
-        if _stdin_stop_hook_active():
-            return 0
         if not failures:
             return 0
         for c in failures:

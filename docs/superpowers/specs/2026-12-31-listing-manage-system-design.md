@@ -71,7 +71,7 @@
 | 9 | 售后 | 退换货、退款、工单 |
 | 10 | 财务 | 结算、应收应付、成本、利润、汇率 |
 | 11 | 广告 | 广告活动、投放数据、预算、报表 |
-| 12 | AI 中心 | 统一 AI 能力：文本 / 图片 / 视频生成、模型路由、提示词模板、用量配额 |
+| 12 | AI 中心 | 统一 AI 能力：图片生成、图片处理、视频生成、文案生成、翻译、视觉理解 |
 
 ### 2.2 平台
 
@@ -120,7 +120,7 @@ Amazon（SP-API）、eBay（Sell APIs）、TikTok Shop（Open API）、Temu（Op
 9. **售后**：退换货、退款、工单。
 10. **财务**：平台结算 → 收入；采购 / 物流 / 平台费用 → 成本；利润。
 11. **广告**：广告活动 → 投放数据同步 → 报表 → 预算。
-12. **AI 中心**：统一 AI 能力（文本 / 图片 / 视频生成）→ 供商品、刊登、广告等模块调用。
+12. **AI 中心**：为商品管理 / 刊登 / 广告等模块统一提供 AI 能力（图片生成、图片处理、视频生成、文案生成、翻译、视觉理解）。
 
 ### 3.2 模块需求
 
@@ -208,14 +208,15 @@ Amazon（SP-API）、eBay（Sell APIs）、TikTok Shop（Open API）、Temu（Op
 
 #### 3.2.12 AI 中心
 
-- 统一 AI 能力入口：文本生成（LLM）、图片生成、视频生成等，供其它模块调用
-- 模型接入与路由：模型 / 供应商可配置
-- 提示词模板：模板管理、变量
-- 生成任务：异步任务（任务主表 + 明细表）、状态跟踪、重试
-- 生成资产：结果存对象存储，可被商品 / 刊登 / 广告引用
-- 用量与配额：按租户计量、限流、成本统计
-- 内容安全：内容审核 / 敏感词 / 水印
-- 扩展点：`ai.before_generate` / `ai.after_generate`
+- 能力目录：图片生成、图片处理（抠图 / 扩图 / 超分 / 背景替换 / 图片翻译）、视频生成、文案生成、翻译、视觉理解
+- 模型接入与路由：多供应商适配器、按能力 / 租户路由、fallback、限流
+- 生成任务：异步任务（主表 + 明细表），状态机、重试、超时、回调
+- 提示词模板：模板 + 变量 + 版本
+- 素材资产：生成结果入对象存储，素材库（元数据：prompt、模型、尺寸、任务）
+- 用量与配额：租户级配额、用量记录、成本
+- 内容安全：输入 / 输出审核
+- 统一内部 API：`POST /internal/ai/generations`、查询任务、事件 `ai.generation.completed` / `ai.generation.failed`
+- 被调用方：商品管理、刊登、广告等
 
 ### 3.3 非功能需求
 
@@ -246,7 +247,7 @@ Amazon（SP-API）、eBay（Sell APIs）、TikTok Shop（Open API）、Temu（Op
 | 售后 | trade | AfterSaleOrder, ReturnOrder, Refund |
 | 财务 | finance | Settlement, Receivable, Payable, CostRecord, ExchangeRate |
 | 广告 | ads | AdCampaign, AdGroup, AdReport, AdBudget |
-| AI 中心 | ai | AiModel, AiTask, AiAsset, PromptTemplate, UsageRecord |
+| AI | ai | AiGenerationTask, AiGenerationTaskItem, PromptTemplate, AiModelRoute, AiAsset, AiUsageRecord |
 | 平台 | platform | PlatformAccount, Shop, Authorization, Credential, RateLimitQuota |
 | 插件 | plugin-runner | Plugin, PluginVersion, TenantPlugin, PluginExecutionLog |
 | 任务 | worker | Task, TaskItem |
@@ -273,11 +274,11 @@ Amazon（SP-API）、eBay（Sell APIs）、TikTok Shop（Open API）、Temu（Op
 ┌──────────────────────────────▼───────────────────────────────────┐
 │  gateway   鉴权(JWT) · 租户上下文 · 路由 · 限流 · 审计入口       │
 └──────────────────────────────┬───────────────────────────────────┘
-   ┌──────────┬──────────┬─────┴────┬──────────┬──────────┬────────┬─────────┐
-   ▼          ▼          ▼          ▼          ▼          ▼        ▼         ▼
- identity   product    supply    listing     trade     finance   ads       ai
- 租户/权限   产品/商品  采购/库存/物流  刊登    订单/售后    财务    广告      AI 中心
-   └──────────┴──────────┴────┬─────┴──────────┴──────────┴────────┴─────────┘
+   ┌──────────┬──────────┬──────────┬──────────┬──────────┬──────────┬────────┐
+   ▼          ▼          ▼          ▼          ▼          ▼          ▼        ▼
+ identity   product    supply    listing     trade     finance      ads      ai
+ 租户/权限   产品/商品  采购/库存/物流  刊登    订单/售后    财务       广告    AI 中心
+   └──────────┴──────────┴──────────┴────┬─────┴──────────┴──────────┴────────┘
                               │ 同步内部 API + 异步事件（outbox → MQ）
                               ▼
              ┌─────────────────────────────────────────┐
@@ -300,7 +301,7 @@ Amazon（SP-API）、eBay（Sell APIs）、TikTok Shop（Open API）、Temu（Op
 | trade | 订单、售后 | order, order_item, after_sale, return_order |
 | finance | 财务 | settlement, receivable, payable, cost_record, exchange_rate |
 | ads | 广告 | ad_campaign, ad_group, ad_report, ad_budget |
-| ai | AI 中心：统一 AI 能力（文本 / 图片 / 视频生成） | ai_model, ai_task, ai_asset, prompt_template, usage_record |
+| ai | AI 中心：图片生成、图片处理、视频生成、文案生成、翻译、视觉理解 | ai_generation_task, ai_generation_task_item, ai_model_route, prompt_template, ai_asset, ai_usage_record |
 | platform | 平台账号、授权、适配器 | platform_account, shop, authorization, credential, rate_limit_quota |
 | worker | 任务调度、事件消费、重试补偿（无状态） | —（任务表由各域服务维护） |
 | plugin-runner | 插件注册、安装、执行、审计 | plugin, plugin_version, tenant_plugin, plugin_execution_log |
@@ -323,7 +324,7 @@ listing-manage-system/
 │   ├── trade/                      # 订单 + 售后
 │   ├── finance/                    # 财务
 │   ├── ads/                        # 广告
-│   ├── ai/                         # AI 中心：统一 AI 能力（图片 / 视频生成等）
+│   ├── ai/                         # AI 中心（图片 / 视频 / 文案生成）
 │   ├── platform/                   # 平台账号 + 平台适配器
 │   ├── worker/                     # 任务调度 / 事件消费 / 重试补偿
 │   └── plugin-runner/              # 插件运行时
@@ -443,7 +444,7 @@ services/<name>/
 | `aftersale.after_create` | async | 售后创建后 |
 | `finance.cost.calculate` | sync | 成本计算 |
 | `ads.before_sync` / `ads.after_report` | sync / async | 广告同步前 / 报表后 |
-| `ai.before_generate` / `ai.after_generate` | sync / async | AI 生成前后 |
+| `ai.before_generate` / `ai.after_generate` | sync / async | AI 生成前 / 生成后 |
 
 `manifest.yaml` 示例：
 
@@ -545,7 +546,6 @@ builder check 提出的 9 个问题。第 4 条的租户开通方式已由用户
 | 7 | 广告 | V1 含写平台（预算 / 出价 / 活动状态）；平台广告 API 的权限 / 配额按官方文档核实 |
 | 8 | 任务表归属 | 各域服务拥有自己的任务表；worker 无状态，只做调度、队列消费、重试、回调；outbox relay 由 shared kernel 在服务内运行 |
 | 9 | 跨域报表与搜索 | 跨域报表先按量级判断（数万 SKU / 日单几千到几万，优先同步聚合），超出量级再上事件投影读模型；OpenSearch 只做商品 / 刊登全文检索，索引由事件同步 |
-| 10 | AI 中心 | 用户 2026-12-31 新增：独立 `ai` 服务，与订单等模块同级；统一提供 AI 能力（图片 / 视频生成等）；模型供应商可配置；用量按租户计量 |
 
 ## 8. 全流程阶段规划
 
@@ -568,7 +568,7 @@ builder check 提出的 9 个问题。第 4 条的租户开通方式已由用户
 | M3 刊登 | listing（模板、批量刊登、状态同步、重试） | 4 平台批量刊登 / 更新 / 下架，失败可重试可追踪 |
 | M4 订单与售后 | trade（订单同步、发货、售后） | 平台订单自动同步 → 库存占用 → 发货回传；售后闭环 |
 | M5 财务与广告 | finance、ads | 结算 / 成本 / 利润；4 平台广告数据同步 + 报表 |
-| M6 AI 中心 | ai（统一 AI 能力：文本 / 图片 / 视频生成、模型路由、提示词模板、用量配额） | 图片 / 视频生成任务跑通；其它模块可调用统一 AI API |
+| M6 AI 中心 | ai 服务：能力目录、模型路由、图片 / 视频 / 文案生成任务、素材资产、用量配额、内容审核 | 图片 / 视频生成任务跑通（契约 + 沙箱）；业务服务可经内部 API 调用 AI 能力 |
 | M7 插件体系完善 | 全量扩展点、插件生命周期、隔离、审计、版本兼容、回滚 | 插件安装 → 启用 → 执行 → 禁用 → 回滚演练；故障隔离演练 |
 | M8 加固与 V1 发布 | 压测、安全审计、故障演练、备份恢复演练、灰度、文档 | 发布标准清单全部通过 → V1 发布 |
 
@@ -576,7 +576,7 @@ builder check 提出的 9 个问题。第 4 条的租户开通方式已由用户
 
 | 类别 | 发布标准 |
 |---|---|
-| 功能 | 12 个模块全量可用；4 平台连接器可用；插件机制可用 |
+| 功能 | 12 个模块全量可用；4 平台连接器可用；AI 中心可用；插件机制可用 |
 | 租户隔离 | RLS 生效；跨租户访问测试通过 |
 | 权限 | RBAC 覆盖全部接口；审计日志完整 |
 | 安全 | 密钥加密与轮换；渗透测试无高危；依赖扫描 |
@@ -596,6 +596,7 @@ builder check 提出的 9 个问题。第 4 条的租户开通方式已由用户
 - 多租户 RLS 性能
 - 财务口径（成本分摊、汇率）需业务确认
 - 广告 / 财务数据量增长后的存储与查询
+- AI 供应商配额 / 成本 / 内容合规；模型能力与价格按官方文档核实
 
 ## 10. 留给 builder 的决定
 
