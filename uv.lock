@@ -12,6 +12,8 @@ members = [
     "listing-manage-system",
     "lms-gateway",
     "lms-identity",
+    "lms-plugin-runner",
+    "lms-plugin-sdk",
     "lms-shared",
     "lms-worker",
 ]
@@ -1021,6 +1023,56 @@ dev = [
     { name = "pytest-asyncio" },
     { name = "testcontainers", extras = ["postgres"] },
 ]
+
+[[package]]
+name = "lms-plugin-runner"
+version = "0.1.0"
+source = { editable = "services/plugin-runner" }
+dependencies = [
+    { name = "alembic" },
+    { name = "fastapi" },
+    { name = "lms-plugin-sdk" },
+    { name = "lms-shared" },
+    { name = "sqlalchemy", extra = ["asyncio"] },
+    { name = "uvicorn" },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "httpx" },
+    { name = "pytest" },
+    { name = "pytest-asyncio" },
+    { name = "testcontainers" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "alembic", specifier = ">=1.13" },
+    { name = "fastapi", specifier = ">=0.115" },
+    { name = "lms-plugin-sdk", editable = "packages/plugin-sdk" },
+    { name = "lms-shared", editable = "packages/shared" },
+    { name = "sqlalchemy", extras = ["asyncio"], specifier = ">=2" },
+    { name = "uvicorn", specifier = ">=0.30" },
+]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "httpx", specifier = ">=0.27" },
+    { name = "pytest" },
+    { name = "pytest-asyncio" },
+    { name = "testcontainers", extras = ["postgres"] },
+]
+
+[[package]]
+name = "lms-plugin-sdk"
+version = "0.1.0"
+source = { editable = "packages/plugin-sdk" }
+dependencies = [
+    { name = "pydantic" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "pydantic", specifier = ">=2" }]
 
 [[package]]
 name = "lms-shared"
