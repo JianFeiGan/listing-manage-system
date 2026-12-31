@@ -1,0 +1,304 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>listing-manage-system · 可点击原型</title>
+<style>
+  :root {
+    --bg: #f5f7fa; --panel: #fff; --border: #e4e7ed; --text: #303133;
+    --muted: #909399; --primary: #409eff; --success: #67c23a; --warning: #e6a23c;
+    --danger: #f56c6c; --sidebar: #1f2d3d; --sidebar-text: #bfcbd9;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif; background: var(--bg); color: var(--text); font-size: 14px; }
+  .app { display: flex; height: 100vh; overflow: hidden; }
+  /* sidebar */
+  .sidebar { width: 220px; background: var(--sidebar); color: var(--sidebar-text); display: flex; flex-direction: column; flex-shrink: 0; }
+  .brand { height: 56px; display: flex; align-items: center; padding: 0 16px; font-weight: 600; color: #fff; border-bottom: 1px solid rgba(255,255,255,.08); }
+  .nav { flex: 1; overflow-y: auto; padding: 8px 0; }
+  .nav-group { padding: 10px 16px 4px; font-size: 12px; color: #7f8c9b; letter-spacing: .5px; }
+  .nav-item { padding: 7px 16px 7px 24px; cursor: pointer; display: flex; justify-content: space-between; align-items: center; }
+  .nav-item:hover { background: rgba(255,255,255,.06); color: #fff; }
+  .nav-item.active { background: var(--primary); color: #fff; }
+  .nav-item .badge { background: var(--danger); color: #fff; border-radius: 9px; padding: 0 6px; font-size: 11px; }
+  /* main */
+  .main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+  .topbar { height: 56px; background: var(--panel); border-bottom: 1px solid var(--border); display: flex; align-items: center; padding: 0 20px; justify-content: space-between; }
+  .crumbs { color: var(--muted); }
+  .crumbs b { color: var(--text); }
+  .top-right { display: flex; gap: 16px; align-items: center; color: var(--muted); }
+  .avatar { width: 28px; height: 28px; border-radius: 50%; background: var(--primary); color: #fff; display: inline-flex; align-items: center; justify-content: center; font-size: 12px; }
+  .content { flex: 1; overflow-y: auto; padding: 20px; }
+  .page { display: none; }
+  .page.active { display: block; }
+  h2 { margin: 0 0 16px; font-size: 18px; display: flex; align-items: center; gap: 12px; }
+  .btn { border: 1px solid var(--border); background: #fff; color: var(--text); padding: 6px 14px; border-radius: 4px; cursor: pointer; font-size: 13px; }
+  .btn.primary { background: var(--primary); border-color: var(--primary); color: #fff; }
+  .btn.small { padding: 3px 8px; font-size: 12px; }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 6px; padding: 16px; margin-bottom: 16px; }
+  .toolbar { display: flex; gap: 8px; align-items: center; margin-bottom: 12px; flex-wrap: wrap; }
+  input, select, textarea { border: 1px solid var(--border); border-radius: 4px; padding: 6px 8px; font-size: 13px; background: #fff; color: var(--text); }
+  textarea { width: 100%; min-height: 70px; resize: vertical; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--border); font-size: 13px; }
+  th { color: var(--muted); font-weight: 500; background: #fafafa; }
+  tr:hover td { background: #f5f9ff; }
+  .tag { display: inline-block; padding: 1px 8px; border-radius: 10px; font-size: 12px; }
+  .tag.ok { background: #f0f9eb; color: var(--success); }
+  .tag.warn { background: #fdf6ec; color: var(--warning); }
+  .tag.bad { background: #fef0f0; color: var(--danger); }
+  .tag.info { background: #ecf5ff; color: var(--primary); }
+  .tag.gray { background: #f4f4f5; color: var(--muted); }
+  .grid { display: grid; gap: 16px; }
+  .metrics { grid-template-columns: repeat(5, 1fr); }
+  .metric .num { font-size: 26px; font-weight: 600; margin: 6px 0 2px; }
+  .metric .label { color: var(--muted); font-size: 12px; }
+  .progress { height: 8px; background: #ebeef5; border-radius: 4px; overflow: hidden; width: 120px; display: inline-block; vertical-align: middle; }
+  .progress > i { display: block; height: 100%; background: var(--success); }
+  .progress.bad > i { background: var(--danger); }
+  .asset-grid { display: grid; grid-template-columns: repeat(6, 1fr); gap: 12px; }
+  .asset { aspect-ratio: 1; border: 1px solid var(--border); border-radius: 6px; background: linear-gradient(135deg, #eef2f7, #e2e8f0); display: flex; align-items: center; justify-content: center; color: var(--muted); font-size: 12px; }
+  .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  .login-wrap { display: flex; align-items: center; justify-content: center; height: 100%; }
+  .login-card { width: 380px; background: #fff; border: 1px solid var(--border); border-radius: 8px; padding: 28px; }
+  .login-card h1 { font-size: 18px; margin: 0 0 4px; }
+  .login-card p { color: var(--muted); margin: 0 0 20px; font-size: 13px; }
+  .field { margin-bottom: 14px; }
+  .field label { display: block; margin-bottom: 4px; color: var(--muted); font-size: 12px; }
+  .field input { width: 100%; }
+  .note { color: var(--muted); font-size: 12px; }
+  .split { display: flex; gap: 8px; align-items: center; }
+</style>
+</head>
+<body>
+<div class="app">
+  <aside class="sidebar">
+    <div class="brand">◈ listing-manage</div>
+    <nav class="nav" id="nav"></nav>
+  </aside>
+  <div class="main">
+    <header class="topbar">
+      <div class="crumbs" id="crumbs">工作台</div>
+      <div class="top-right">
+        <span>🔍 搜索</span><span>通知 <span class="badge" style="background:var(--danger);color:#fff;border-radius:8px;padding:0 5px">3</span></span>
+        <span>zh-CN</span><span class="avatar">管</span>
+      </div>
+    </header>
+    <div class="content" id="content">
+
+      <!-- 登录 -->
+      <section class="page" id="page-login">
+        <div class="login-wrap">
+          <div class="login-card">
+            <h1>登录</h1>
+            <p>跨境多平台商品管理系统 · 租户端</p>
+            <div class="field"><label>租户 slug</label><input value="acme" /></div>
+            <div class="field"><label>邮箱</label><input value="boss@acme.test" /></div>
+            <div class="field"><label>密码</label><input type="password" value="••••••••" /></div>
+            <button class="btn primary" style="width:100%" onclick="go('dashboard')">登录</button>
+            <p class="note" style="margin-top:12px">平台运营入口：/platform/login</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- 工作台 -->
+      <section class="page" id="page-dashboard">
+        <h2>工作台</h2>
+        <div class="grid metrics">
+          <div class="card metric"><div class="label">今日订单</div><div class="num">1,284</div><div class="note">↑ 12% vs 昨日</div></div>
+          <div class="card metric"><div class="label">待发货</div><div class="num">86</div><div class="note">2 单异常</div></div>
+          <div class="card metric"><div class="label">库存预警</div><div class="num">12</div><div class="note">3 个断货</div></div>
+          <div class="card metric"><div class="label">刊登失败</div><div class="num">7</div><div class="note">可重试</div></div>
+          <div class="card metric"><div class="label">本月 AI 用量</div><div class="num">1,240</div><div class="note">配额 2,000</div></div>
+        </div>
+        <div class="two-col">
+          <div class="card">
+            <h3 style="margin:0 0 10px">待办</h3>
+            <table>
+              <tr><td>采购单 PO-1024 待审批</td><td><span class="tag warn">待处理</span></td></tr>
+              <tr><td>刊登任务 LT-88 有 3 条失败</td><td><span class="tag bad">失败</span></td></tr>
+              <tr><td>店铺 eBay-US 授权即将过期</td><td><span class="tag warn">7 天内</span></td></tr>
+              <tr><td>AI 生成任务 AI-230 已完成</td><td><span class="tag ok">完成</span></td></tr>
+            </table>
+          </div>
+          <div class="card">
+            <h3 style="margin:0 0 10px">最近刊登任务</h3>
+            <table>
+              <tr><td>LT-88 · Amazon</td><td><span class="progress"><i style="width:92%"></i></span> 92%</td></tr>
+              <tr><td>LT-87 · TikTok Shop</td><td><span class="progress"><i style="width:100%"></i></span> 100%</td></tr>
+              <tr><td>LT-86 · eBay</td><td><span class="progress bad"><i style="width:60%"></i></span> 60%</td></tr>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- 商品列表 -->
+      <section class="page" id="page-products">
+        <h2>商品列表 <span class="note">SPU / SKU</span></h2>
+        <div class="card">
+          <div class="toolbar">
+            <input placeholder="搜索 SPU / 名称" style="width:200px" />
+            <select><option>全部类目</option><option>汽配</option><option>家居</option></select>
+            <select><option>全部状态</option><option>在售</option><option>草稿</option></select>
+            <button class="btn">查询</button>
+            <span style="flex:1"></span>
+            <button class="btn">导入</button><button class="btn">导出</button>
+            <button class="btn primary">新建商品</button>
+          </div>
+          <table>
+            <tr><th><input type="checkbox" /></th><th>SPU</th><th>名称</th><th>类目</th><th>SKU 数</th><th>状态</th><th>更新时间</th></tr>
+            <tr><td><input type="checkbox" /></td><td>SPU-10021</td><td>车载手机支架</td><td>汽配 / 内饰</td><td>4</td><td><span class="tag ok">在售</span></td><td>2026-12-30 10:12</td></tr>
+            <tr><td><input type="checkbox" /></td><td>SPU-10022</td><td>折叠收纳箱</td><td>家居 / 收纳</td><td>2</td><td><span class="tag gray">草稿</span></td><td>2026-12-29 18:40</td></tr>
+            <tr><td><input type="checkbox" /></td><td>SPU-10023</td><td>宠物梳毛刷</td><td>宠物 / 清洁</td><td>3</td><td><span class="tag ok">在售</span></td><td>2026-12-29 09:03</td></tr>
+            <tr><td><input type="checkbox" /></td><td>SPU-10024</td><td>便携榨汁杯</td><td>家居 / 厨具</td><td>1</td><td><span class="tag warn">停售</span></td><td>2026-12-28 21:15</td></tr>
+          </table>
+          <div class="toolbar" style="margin-top:12px;margin-bottom:0">
+            <span class="note">共 4 条</span><span style="flex:1"></span>
+            <button class="btn small">上一页</button><span class="note">1 / 1</span><button class="btn small">下一页</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- 刊登任务 -->
+      <section class="page" id="page-listing">
+        <h2>刊登任务 <button class="btn primary" style="margin-left:auto">新建批量刊登</button></h2>
+        <div class="card">
+          <table>
+            <tr><th>任务</th><th>平台</th><th>类型</th><th>进度</th><th>状态</th><th>失败原因</th><th>操作</th></tr>
+            <tr><td>LT-88</td><td>Amazon</td><td>批量刊登</td><td><span class="progress"><i style="width:92%"></i></span> 92%</td><td><span class="tag info">运行中</span></td><td>—</td><td><button class="btn small">查看</button></td></tr>
+            <tr><td>LT-87</td><td>TikTok Shop</td><td>更新</td><td><span class="progress"><i style="width:100%"></i></span> 100%</td><td><span class="tag ok">成功</span></td><td>—</td><td><button class="btn small">查看</button></td></tr>
+            <tr><td>LT-86</td><td>eBay</td><td>批量刊登</td><td><span class="progress bad"><i style="width:60%"></i></span> 60%</td><td><span class="tag bad">部分失败</span></td><td>缺必填属性：Brand</td><td><button class="btn small">重试</button></td></tr>
+            <tr><td>LT-85</td><td>Temu</td><td>下架</td><td><span class="progress"><i style="width:100%"></i></span> 100%</td><td><span class="tag ok">成功</span></td><td>—</td><td><button class="btn small">查看</button></td></tr>
+          </table>
+        </div>
+      </section>
+
+      <!-- AI 图片生成 -->
+      <section class="page" id="page-ai">
+        <h2>AI 中心 · 图片生成</h2>
+        <div class="card">
+          <div class="toolbar">
+            <select><option>商品白底图</option><option>场景图</option><option>模特图</option><option>营销图</option></select>
+            <select><option>模型：默认路由</option><option>模型 A</option><option>模型 B</option></select>
+            <select><option>1024 × 1024</option><option>800 × 800</option><option>1792 × 1024</option></select>
+            <select><option>1 张</option><option>4 张</option></select>
+            <button class="btn primary">生成</button>
+          </div>
+          <textarea placeholder="提示词：例「车载手机支架，白色背景，电商主图，柔和阴影，高清」"></textarea>
+          <p class="note">提交后生成异步任务；完成后资产进入「素材库」，可「应用到商品」。</p>
+        </div>
+        <div class="card">
+          <h3 style="margin:0 0 10px">最近任务</h3>
+          <table>
+            <tr><th>任务</th><th>能力</th><th>状态</th><th>耗时</th><th>数量</th></tr>
+            <tr><td>AI-230</td><td>image.generate</td><td><span class="tag ok">成功</span></td><td>18s</td><td>4</td></tr>
+            <tr><td>AI-229</td><td>image.generate</td><td><span class="tag bad">失败</span></td><td>—</td><td>0</td></tr>
+            <tr><td>AI-228</td><td>video.generate</td><td><span class="tag info">运行中</span></td><td>…</td><td>1</td></tr>
+          </table>
+        </div>
+        <div class="card">
+          <h3 style="margin:0 0 10px">素材库 <span class="note">（最近生成）</span></h3>
+          <div class="asset-grid">
+            <div class="asset">图 1</div><div class="asset">图 2</div><div class="asset">图 3</div><div class="asset">图 4</div>
+            <div class="asset">图 5</div><div class="asset">图 6</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 插件 -->
+      <section class="page" id="page-plugins">
+        <h2>系统 · 插件</h2>
+        <div class="card">
+          <h3 style="margin:0 0 10px">已安装</h3>
+          <table>
+            <tr><th>插件</th><th>版本</th><th>扩展点</th><th>状态</th><th>操作</th></tr>
+            <tr><td>acme-custom-pricing</td><td>1.2.0</td><td>pricing.calculate · listing.after_publish</td><td><span class="tag ok">已启用</span></td><td><button class="btn small">配置</button> <button class="btn small">禁用</button></td></tr>
+            <tr><td>acme-translate-helper</td><td>0.9.1</td><td>listing.before_generate</td><td><span class="tag gray">已安装</span></td><td><button class="btn small">启用</button></td></tr>
+          </table>
+        </div>
+        <div class="card">
+          <h3 style="margin:0 0 10px">执行日志</h3>
+          <table>
+            <tr><th>时间</th><th>插件</th><th>扩展点</th><th>耗时</th><th>状态</th></tr>
+            <tr><td>10:12:03</td><td>acme-custom-pricing</td><td>pricing.calculate</td><td>23ms</td><td><span class="tag ok">成功</span></td></tr>
+            <tr><td>10:12:01</td><td>acme-custom-pricing</td><td>listing.after_publish</td><td>1020ms</td><td><span class="tag bad">timeout</span></td></tr>
+          </table>
+        </div>
+      </section>
+
+      <!-- 平台账号 -->
+      <section class="page" id="page-platform">
+        <h2>平台账号 · 店铺</h2>
+        <div class="card">
+          <table>
+            <tr><th>平台</th><th>店铺</th><th>市场</th><th>授权</th><th>配额 / 健康</th><th>操作</th></tr>
+            <tr><td>Amazon</td><td>US 主店</td><td>US</td><td><span class="tag ok">正常</span></td><td>限流 42 / 100 每分钟</td><td><button class="btn small">授权</button></td></tr>
+            <tr><td>eBay</td><td>eBay-US</td><td>US</td><td><span class="tag warn">7 天后过期</span></td><td>正常</td><td><button class="btn small">续期</button></td></tr>
+            <tr><td>TikTok Shop</td><td>TK-UK</td><td>UK</td><td><span class="tag ok">正常</span></td><td>正常</td><td><button class="btn small">授权</button></td></tr>
+            <tr><td>Temu</td><td>Temu-1</td><td>US</td><td><span class="tag bad">失效</span></td><td>—</td><td><button class="btn small">重新授权</button></td></tr>
+          </table>
+        </div>
+      </section>
+
+      <!-- 占位页 -->
+      <section class="page" id="page-placeholder">
+        <h2 id="placeholder-title">页面</h2>
+        <div class="card"><p class="note">该模块的原型页面未在本原型中展开（见 docs/superpowers/specs/2026-12-31-prototype.md 的页面清单）。</p></div>
+      </section>
+
+    </div>
+  </div>
+</div>
+<script>
+  const MENU = [
+    ["工作台", [["dashboard", "工作台"]]],
+    ["产品开发", [["placeholder", "开发项目"], ["placeholder", "开发任务"], ["placeholder", "样品"], ["placeholder", "评审记录"]]],
+    ["商品管理", [["products", "商品列表"], ["placeholder", "类目与属性"], ["placeholder", "渠道映射"], ["placeholder", "图片素材"]]],
+    ["采购货源", [["placeholder", "供应商"], ["placeholder", "货源报价"], ["placeholder", "采购单"]]],
+    ["库存", [["placeholder", "库存总览"], ["placeholder", "库存流水"], ["placeholder", "调拨 / 盘点"], ["placeholder", "库存预警"]]],
+    ["供应链物流", [["placeholder", "物流渠道"], ["placeholder", "货件"], ["placeholder", "物流单"]]],
+    ["刊登", [["listing", "刊登任务"], ["placeholder", "渠道商品"], ["placeholder", "刊登模板"]]],
+    ["平台账号", [["platform", "平台账号 / 店铺"], ["placeholder", "授权与健康"]]],
+    ["订单", [["placeholder", "订单列表"], ["placeholder", "异常订单"]]],
+    ["售后", [["placeholder", "售后工单"]]],
+    ["财务", [["placeholder", "结算单"], ["placeholder", "应收 / 应付"], ["placeholder", "成本 / 利润"]]],
+    ["广告", [["placeholder", "广告活动"], ["placeholder", "广告报表"]]],
+    ["AI 中心", [["ai", "图片生成"], ["placeholder", "视频生成"], ["placeholder", "文案生成"], ["placeholder", "素材库"], ["placeholder", "用量"]]],
+    ["系统", [["plugins", "插件"], ["placeholder", "成员与角色"], ["placeholder", "租户设置"], ["placeholder", "审计日志"]]],
+  ];
+
+  function renderNav() {
+    const nav = document.getElementById("nav");
+    let html = '<div class="nav-item" data-view="login" onclick="go(\'login\')">登录页</div>';
+    for (const [group, items] of MENU) {
+      html += `<div class="nav-group">${group}</div>`;
+      for (const [view, label] of items) {
+        html += `<div class="nav-item" data-view="${view}" onclick="go('${view}', this)">${label}</div>`;
+      }
+    }
+    nav.innerHTML = html;
+  }
+
+  function go(view, el) {
+    document.querySelectorAll(".page").forEach(p => p.classList.remove("active"));
+    const target = document.getElementById("page-" + view) || document.getElementById("page-placeholder");
+    if (!document.getElementById("page-" + view)) {
+      document.getElementById("placeholder-title").textContent = (el && el.textContent) || "页面";
+    }
+    target.classList.add("active");
+    document.querySelectorAll(".nav-item").forEach(n => n.classList.remove("active"));
+    if (el) el.classList.add("active");
+    document.querySelectorAll(".nav-item").forEach(n => {
+      if (n.dataset.view === view && !el) n.classList.add("active");
+    });
+    const label = (el && el.textContent) || view;
+    document.getElementById("crumbs").innerHTML = "<b>" + label + "</b>";
+    document.getElementById("content").scrollTop = 0;
+  }
+
+  renderNav();
+  go("dashboard");
+</script>
+</body>
+</html>
