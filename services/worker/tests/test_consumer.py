@@ -198,6 +198,7 @@ async def test_declare_topology() -> None:
         DEAD_QUEUE,
     }
     assert channel.queues[RETRY_QUEUE].arguments == {"x-dead-letter-exchange": EVENTS_EXCHANGE}
+    assert channel.queues[WORKER_QUEUE].arguments == {"x-dead-letter-exchange": DEAD_EXCHANGE}
 
     worker_binding = channel.queues[WORKER_QUEUE].bindings[0]
     assert worker_binding[0].name == EVENTS_EXCHANGE
@@ -260,7 +261,7 @@ async def test_on_message_rejects_poison_payload_without_requeue(consumer) -> No
 
 
 @pytest.mark.asyncio
-async def test_on_message_nacks_with_requeue_when_session_factory_fails() -> None:
+async def test_on_message_nacks_without_requeue_when_session_factory_fails() -> None:
     def broken_factory():
         raise RuntimeError("database down")
 
@@ -270,13 +271,13 @@ async def test_on_message_nacks_with_requeue_when_session_factory_fails() -> Non
     message = _FakeIncomingMessage(env.model_dump_json().encode())
     with pytest.raises(RuntimeError, match="database down"):
         await consumer._on_message(message)  # type: ignore[arg-type]
-    assert message.nacked == [True]
+    assert message.nacked == [False]
     assert message.acked is False
     assert message.rejected == []
 
 
 @pytest.mark.asyncio
-async def test_on_message_nacks_with_requeue_when_retry_publish_fails(
+async def test_on_message_nacks_without_requeue_when_retry_publish_fails(
     session_factory,
 ) -> None:
     async def boom(env):
@@ -292,7 +293,7 @@ async def test_on_message_nacks_with_requeue_when_retry_publish_fails(
     message = _FakeIncomingMessage(env.model_dump_json().encode())
     with pytest.raises(RuntimeError, match="broker down"):
         await consumer._on_message(message)  # type: ignore[arg-type]
-    assert message.nacked == [True]
+    assert message.nacked == [False]
     assert message.acked is False
     assert message.rejected == []
 

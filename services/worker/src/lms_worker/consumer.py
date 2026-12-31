@@ -270,6 +270,9 @@ class EventConsumer:
         路由约定：发布侧 routing key = event_type。
         - worker_queue 以 # 绑定 lms.events：单队列消费所有事件类型；未知 event_type
           由 handle 抛 LookupError 走重试/死信，不会静默丢弃。
+        - worker_queue 配置 x-dead-letter-exchange=lms.events.dlx —— 基础设施异常或毒消息
+          以 requeue=False 拒绝后经 DLX 进入 lms.events.dead 死信队列，不丢失、不无界热重排；
+          业务处理失败仍由 handle 内部走重试/死信表 + publish_retry/publish_dead。
         - retry_queue 以 # 绑定专用 retry exchange：所有重试消息进同一延迟队列，
           per-message TTL 过期后经 x-dead-letter-exchange 回到 lms.events，
           原 routing key（event_type）保留并重新路由到 worker_queue。
@@ -278,7 +281,11 @@ class EventConsumer:
         events_exchange = await channel.declare_exchange(
             EVENTS_EXCHANGE, aio_pika.ExchangeType.TOPIC, durable=True
         )
-        worker_queue = await channel.declare_queue(WORKER_QUEUE, durable=True)
+        worker_queue = await channel.declare_queue(
+            WORKER_QUEUE,
+            durable=True,
+            arguments={"x-dead-letter-exchange": DEAD_EXCHANGE},
+        )
         await worker_queue.bind(events_exchange, routing_key="#")
 
         retry_exchange = await channel.declare_exchange(
@@ -305,7 +312,9 @@ class EventConsumer:
             logger.error("丢弃无法解析的事件消息：非合法 EventEnvelope JSON")
             await message.reject(requeue=False)
             return
-        # handle 内部异常（如基础设施错误）向外抛出时 requeue=True，由 broker 重投（至少一次语义）；
-        # 业务处理失败已在 handle 内记录到 event_attempt 并走重试/死信，不会走到这里。
-        async with message.process(requeue=True):
+        # 不再 requeue=True 无界重排（避免 DB 故障时热循环 DoS）；
+        # nack 后经 DLX 进死信队列可人工重放/排查。
+        # handle 内部业务失败已记录到 event_attempt 并走重试/死信表，正常返回会被 ack；
+        # 基础设施/发布异常抛出时 requeue=False 拒绝并进入 lms.events.dead。
+        async with message.process(requeue=False):
             await self.handle(env)
