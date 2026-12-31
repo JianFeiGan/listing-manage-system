@@ -1119,17 +1119,17 @@ git commit -m "feat(observability): metrics, trace id, structured logging"
 
 ---
 
-### Task 12: 部署脚手架 — docker-compose、Dockerfile、K8s
+### Task 12: 部署脚手架 — docker-compose、Dockerfile、nginx
 
 **Files:**
 - Create: `infra/docker-compose.yml`
 - Create: `services/identity/Dockerfile`、`services/gateway/Dockerfile`、`services/worker/Dockerfile`、`services/plugin-runner/Dockerfile`
-- Create: `infra/k8s/base/kustomization.yaml`、`infra/k8s/base/identity.yaml`、`gateway.yaml`、`worker.yaml`、`plugin-runner.yaml`
+- Create: `infra/nginx/nginx.conf`
 - Test: `tests/contract/test_deploy.py`
 
 **Interfaces:**
 - Consumes: 各服务入口（Task 6–10）
-- Produces: `docker compose up` 起 PostgreSQL 16 + Redis 7 + RabbitMQ 3 + 各服务；K8s 基础清单（Deployment + Service + 探针）
+- Produces: `docker compose up` 起 PostgreSQL 16 + Redis 7 + RabbitMQ 3 + 各服务；nginx 反向代理配置（`/api/` → gateway，静态资源 → web）
 
 - [ ] **Step 1: 写失败测试**
 
@@ -1149,6 +1149,12 @@ def test_compose_has_core_dependencies() -> None:
 def test_every_service_has_dockerfile() -> None:
     for svc in ("identity", "gateway", "worker", "plugin-runner"):
         assert (ROOT / "services" / svc / "Dockerfile").exists()
+
+
+def test_nginx_reverse_proxies_api_to_gateway() -> None:
+    text = (ROOT / "infra" / "nginx" / "nginx.conf").read_text(encoding="utf-8")
+    assert "/api/" in text
+    assert "gateway" in text
 ```
 
 - [ ] **Step 2: 运行测试确认失败**
@@ -1160,7 +1166,8 @@ Expected: FAIL（`FileNotFoundError`：`infra/docker-compose.yml`）
 
 - `infra/docker-compose.yml`：`postgres:16-alpine`（5432）、`redis:7-alpine`（6379）、`rabbitmq:3-management`（5672/15672），加健康检查与 volume
 - 每个服务的 `Dockerfile`：`python:3.12-slim` + `uv`，`uv sync --frozen --no-dev`，`uvicorn lms_<svc>.main:app --host 0.0.0.0 --port 8000`
-- `infra/k8s/base/`：每个服务 Deployment（`replicas: 2`、`livenessProbe: /healthz`、`readinessProbe: /readyz`）+ Service
+- `infra/nginx/nginx.conf`：`/api/` → `gateway:8000`（proxy_pass），`/` → web 构建产物；upstream 健康检查；简单重试
+- 不上 Kubernetes / 服务编排 / 容灾
 
 - [ ] **Step 4: 运行测试确认通过**
 
@@ -1171,7 +1178,7 @@ Expected: PASS
 
 ```bash
 git add infra services/*/Dockerfile tests/contract/test_deploy.py
-git commit -m "chore(infra): docker compose, dockerfiles, k8s base"
+git commit -m "chore(infra): docker compose, dockerfiles, nginx"
 ```
 
 ---

@@ -16,7 +16,7 @@
 
 标准产品覆盖跨境卖家从产品开发到广告的完整经营链路；每家公司的特殊需求不写进核心代码，而是**以插件的方式（像安装插件一样）接入系统核心流程的扩展点**，按租户安装、启停、配置。
 
-项目一路做到 **V1 发布**：可商用、可上线、高可用，不是 demo。
+项目一路做到 **V1 发布**：可商用、可上线，不是 demo。
 
 ### 1.2 目标
 
@@ -24,7 +24,7 @@
 2. 平台：Amazon、eBay、TikTok Shop、Temu；平台适配器架构可继续接新平台。
 3. 多租户 SaaS：数据、配置、插件按租户隔离。
 4. 插件机制：租户级安装 / 启停 / 配置，接入核心流程的版本化扩展点。
-5. 可商用、可上线、高可用：多副本、备份恢复、监控告警、灰度发布、CI/CD 与测试门禁。
+5. 可商用、可上线：nginx 入口、进程守护、监控告警、CI/CD 与测试门禁（不上服务编排 / 容灾）。
 
 ### 1.3 非目标（业务边界之外，不是「以后再做」）
 
@@ -229,7 +229,7 @@ Amazon（SP-API）、eBay（Sell APIs）、TikTok Shop（Open API）、Temu（Op
 |---|---|
 | 多租户 | 数据 / 配置 / 插件按租户隔离；跨租户访问零容忍 |
 | 性能 | API p95 ≤ 500ms（读）/ 1s（写）；批量刊登 1 万条/批；订单同步 1 万单/小时/租户（目标值，待压测确认） |
-| 可用性 | 99.9%（月度）；RTO ≤ 1h；RPO ≤ 5min |
+| 可用性 | nginx 反向代理 + 服务进程守护（systemd / Docker Compose）；不上 Kubernetes、服务编排、容灾 |
 | 安全 | RBAC、审计、密钥加密与轮换、传输加密、依赖与漏洞扫描 |
 | 可扩展 | 插件接入核心流程扩展点；平台适配器可扩展 |
 | 可观测 | 指标、日志、链路、告警全覆盖 |
@@ -339,7 +339,7 @@ listing-manage-system/
 │   └── web-shared/                 # 前端共享组件与类型
 ├── infra/
 │   ├── docker-compose.yml
-│   ├── k8s/
+│   ├── nginx/
 │   └── scripts/
 ├── docs/
 │   └── superpowers/specs/
@@ -494,16 +494,15 @@ config_schema:
 - Grafana 看板 + 告警
 - Sentry 异常追踪
 
-### 5.11 高可用与部署
+### 5.11 部署
 
-- 无状态服务多副本（≥2），K8s + Helm；开发环境 Docker Compose
-- PostgreSQL 主备 + 自动故障切换 + PITR
-- Redis Sentinel / 托管集群
-- RabbitMQ 3 节点集群，quorum 队列
-- 对象存储 S3 兼容
-- 滚动 / 蓝绿发布；数据库迁移向后兼容（expand-contract）
-- 健康检查 `/healthz`、`/readyz`；优雅停机
-- 备份：每日全量 + WAL；恢复演练；RPO ≤ 5min、RTO ≤ 1h
+- 部署形态：**nginx + 服务进程**。不上 Kubernetes、服务编排、容灾。
+- nginx：统一入口（80/443）——`/api/` → gateway，静态资源 → web 构建产物；upstream 健康检查 + 简单重试。
+- 服务：每个服务独立进程（uvicorn）；生产用 systemd 或 Docker Compose 管理；本地开发 Docker Compose。
+- 基础设施：PostgreSQL、Redis、RabbitMQ、对象存储（S3 兼容 / 本机 MinIO）单机部署。
+- 发布：`uv sync` → 重启对应服务 → `nginx -s reload`；DB 迁移用 Alembic。
+- 健康检查：`/healthz`、`/readyz`。
+- 备份：`pg_dump` 定时备份（可选）。
 
 ## 6. 技术选型
 
@@ -519,7 +518,7 @@ config_schema:
 | 对象存储 | S3 兼容（本地 MinIO） |
 | 搜索 | OpenSearch |
 | 可观测 | OpenTelemetry、Prometheus、Grafana、Loki、Sentry |
-| 部署 | Docker、Kubernetes + Helm；本地 Docker Compose |
+| 部署 | nginx 反向代理 + Docker Compose / systemd（不上 Kubernetes、服务编排、容灾） |
 | CI/CD | GitHub Actions |
 
 ## 7. 关键决策记录（Approaches）
@@ -561,7 +560,7 @@ builder check 提出的 9 个问题。第 4 条的租户开通方式已由用户
 3. **开发**：TDD、代码评审
 4. **测试**：单测（≥80% 阻断）、集成、E2E、契约测试
 5. **验收**：演示 + 验收清单
-6. **上线**：staging → 灰度 → prod
+6. **上线**：staging → prod
 
 ### 8.2 里程碑
 
@@ -575,7 +574,7 @@ builder check 提出的 9 个问题。第 4 条的租户开通方式已由用户
 | M5 财务与广告 | finance、ads | 结算 / 成本 / 利润；4 平台广告数据同步 + 报表 |
 | M6 AI 中心 | ai 服务：能力目录、模型路由、图片 / 视频 / 文案生成任务、素材资产、用量配额、内容审核 | 图片 / 视频生成任务跑通（契约 + 沙箱）；业务服务可经内部 API 调用 AI 能力 |
 | M7 插件体系完善 | 全量扩展点、插件生命周期、隔离、审计、版本兼容、回滚 | 插件安装 → 启用 → 执行 → 禁用 → 回滚演练；故障隔离演练 |
-| M8 加固与 V1 发布 | 压测、安全审计、故障演练、备份恢复演练、灰度、文档 | 发布标准清单全部通过 → V1 发布 |
+| M8 加固与 V1 发布 | 压测、安全审计、上线检查、文档 | 发布标准清单全部通过 → V1 发布 |
 
 ### 8.3 V1 发布标准（门槛）
 
@@ -588,7 +587,7 @@ builder check 提出的 9 个问题。第 4 条的租户开通方式已由用户
 | 可靠性 | 幂等、重试、限流、补偿验证；库存对账一致 |
 | 插件 | 权限声明、超时、隔离、版本兼容、回滚演练通过 |
 | 性能 | 压测达标（p95、批量刊登、订单同步） |
-| 可用性 | 多副本；故障切换演练；备份恢复演练通过 |
+| 可用性 | nginx 入口 + 进程守护（systemd）配置完成；健康检查通过 |
 | 可观测 | 指标、日志、链路、告警全覆盖 |
 | 工程 | CI/CD 全绿；测试覆盖率 ≥ 80% 阻断 |
 | 文档 | 部署手册、运维手册、用户手册、API 文档 |

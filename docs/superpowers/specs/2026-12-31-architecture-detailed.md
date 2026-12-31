@@ -479,26 +479,31 @@ class AIProviderAdapter(Protocol):
 - 每次调用写 `ai_usage_record`（units, cost）；租户配额在调用前检查。
 - 内容审核：输入 / 输出各一次。
 
-## 8. 部署拓扑与高可用
+## 8. 部署拓扑
 
 ```
-              ┌──────────────────────────────────────────────┐
-              │              Kubernetes (prod)                │
-   Ingress ──▶│ gateway ×2   identity ×2   product ×2 ...    │
-              │ worker ×2    plugin-runner ×2                │
-              └──────────────────────────────────────────────┘
-   PostgreSQL（primary + standby, PITR） · Redis（Sentinel） · RabbitMQ（3 节点, quorum）
-   对象存储（S3 兼容） · OpenSearch · OTel Collector + Prometheus + Grafana + Loki + Sentry
+                    ┌──────────────────────────────┐
+   浏览器 ──80/443──▶│ nginx（反向代理 / 静态资源）   │
+                    └───────────────┬──────────────┘
+                                    │ /api/
+                                    ▼
+                           gateway（uvicorn）
+                                    │ 转发
+     identity · product · supply · listing · trade · finance · ads · ai · platform
+                                    │
+                     worker · plugin-runner
+    数据：PostgreSQL · Redis · RabbitMQ · 对象存储（S3 兼容 / 本机 MinIO）
 ```
 
 | 项 | 约定 |
 |---|---|
-| 本地开发 | `infra/docker-compose.yml`：postgres 16、redis 7、rabbitmq 3、minio |
-| 生产 | Kubernetes + Helm；每服务 `replicas ≥ 2`、`livenessProbe /healthz`、`readinessProbe /readyz` |
-| 发布 | 滚动 / 蓝绿；DB 迁移 expand-contract（向后兼容） |
-| 备份 | 每日全量 + WAL；RPO ≤ 5min，RTO ≤ 1h；定期恢复演练 |
-| 配置 | 环境变量 + ConfigMap / Secret；密钥走 Secret Manager |
-| 可观测 | 结构化 JSON 日志（trace_id / tenant_id）、OTel 链路、Prometheus 指标、Grafana 告警 |
+| 本地开发 | `infra/docker-compose.yml`：postgres 16、redis 7、rabbitmq 3、minio；各服务 `uv run uvicorn ...` |
+| 生产 | **nginx + 服务进程**（systemd 或 Docker Compose）；不上 Kubernetes、服务编排、容灾 |
+| nginx | `/api/` → gateway；静态资源 → web 构建产物；upstream 健康检查 + 简单重试 |
+| 发布 | `uv sync` → 重启服务 → `nginx -s reload`；Alembic 迁移 |
+| 健康检查 | `/healthz`、`/readyz` |
+| 配置 | 环境变量 / `.env`；密钥走环境变量（Secret Manager 可选） |
+| 可观测 | 结构化 JSON 日志（trace_id / tenant_id）、Prometheus 指标、告警 |
 
 ## 9. 安全设计
 
