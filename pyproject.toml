@@ -22,6 +22,7 @@ testpaths = ["tests", "packages", "services"]
 addopts = "--cov --cov-report=term-missing --cov-fail-under=80"
 
 [tool.coverage.run]
+concurrency = ["greenlet", "thread"]
 source = ["lms_shared", "lms_plugin_sdk", "lms_identity", "lms_gateway", "lms_worker", "lms_plugin_runner"]
 
 [tool.coverage.report]
