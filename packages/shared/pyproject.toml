@@ -12,6 +12,12 @@ dependencies = [
   "pyjwt>=2",
 ]
 
+[dependency-groups]
+dev = [
+  "pytest-asyncio",
+  "testcontainers[postgres]",
+]
+
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
