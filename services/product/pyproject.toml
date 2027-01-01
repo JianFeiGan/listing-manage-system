@@ -1,0 +1,29 @@
+[project]
+name = "lms-product"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = [
+  "lms-shared",
+  "fastapi>=0.115",
+  "uvicorn>=0.30",
+  "alembic>=1.13",
+  "pydantic>=2",
+]
+
+[dependency-groups]
+dev = [
+  "pytest",
+  "pytest-asyncio",
+  "testcontainers[postgres]",
+  "httpx>=0.27",
+]
+
+[tool.uv.sources]
+lms-shared = { workspace = true }
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/lms_product"]
