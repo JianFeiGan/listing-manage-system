@@ -147,6 +147,30 @@ async def test_images_sorted_listing(client: AsyncClient, make_auth: AuthFactory
     assert r.status_code == 404
 
 
+async def test_image_sort_out_of_range_returns_422(
+    client: AsyncClient, make_auth: AuthFactory
+) -> None:
+    h = make_auth(uuid4())
+    spu = (
+        await client.post("/api/v1/spus", json={"code": "SPU-SORT", "name": "Sort"}, headers=h)
+    ).json()
+    for bad_sort in (-1, 2**31):
+        r = await client.post(
+            f"/api/v1/spus/{spu['id']}/images",
+            json={"url": "https://img/x.png", "sort": bad_sort},
+            headers=h,
+        )
+        assert r.status_code == 422, bad_sort
+    ok = await client.post(
+        f"/api/v1/spus/{spu['id']}/images",
+        json={"url": "https://img/x.png", "sort": 2**31 - 1},
+        headers=h,
+    )
+    assert ok.status_code == 201 and ok.json()["sort"] == 2_147_483_647
+    listing = (await client.get(f"/api/v1/spus/{spu['id']}/images", headers=h)).json()
+    assert len(listing) == 1
+
+
 async def test_channel_mapping_create_duplicate_409_and_put(
     client: AsyncClient, make_auth: AuthFactory
 ) -> None:

@@ -9,7 +9,7 @@ from uuid import UUID
 from fastapi import Request
 from lms_shared.config import BaseServiceSettings
 from lms_shared.db import create_engine, create_session_factory
-from lms_shared.errors import ConflictError, NotFoundError
+from lms_shared.errors import AppError, ConflictError, NotFoundError
 from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -27,6 +27,13 @@ from lms_product.models import (
     Sku,
     Spu,
 )
+
+
+class CategoryPathTooLongError(AppError):
+    """类目完整路径超过 category.path 列 varchar(500) 上限。"""
+
+    code = "CATEGORY_PATH_TOO_LONG"
+    status_code = 422
 
 
 def _session_factory_for(state: State) -> async_sessionmaker[AsyncSession]:
@@ -77,6 +84,9 @@ async def create_category(
         if parent is None:
             raise NotFoundError("父类目不存在")
         path = f"{parent.path}/{name}"
+    if len(path) > 500:
+        # 与 category.path varchar(500) 列宽一致，超限在落库前拒绝为 422
+        raise CategoryPathTooLongError("类目路径长度超过 500 字符限制")
     category = Category(tenant_id=tenant_id, name=name, parent_id=parent_id, path=path)
     session.add(category)
     await session.commit()

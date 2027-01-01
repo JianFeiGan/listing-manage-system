@@ -27,6 +27,59 @@ async def test_create_category_tree_and_list(
     assert [c["name"] for c in listing.json()] == ["Electronics", "Phones"]
 
 
+async def test_create_category_path_at_500_chars_succeeds(
+    client: AsyncClient, make_auth: AuthFactory
+) -> None:
+    h = make_auth(uuid4())
+    root = (
+        await client.post("/api/v1/categories", json={"name": "r" * 200}, headers=h)
+    ).json()
+    child = (
+        await client.post(
+            "/api/v1/categories",
+            json={"name": "c" * 98, "parent_id": root["id"]},
+            headers=h,
+        )
+    ).json()
+    assert len(child["path"]) == 299
+    r = await client.post(
+        "/api/v1/categories",
+        json={"name": "g" * 200, "parent_id": child["id"]},
+        headers=h,
+    )
+    assert r.status_code == 201
+    assert len(r.json()["path"]) == 500
+
+
+async def test_create_category_path_over_500_chars_returns_422(
+    client: AsyncClient, make_auth: AuthFactory
+) -> None:
+    h = make_auth(uuid4())
+    root = (
+        await client.post("/api/v1/categories", json={"name": "r" * 200}, headers=h)
+    ).json()
+    child = (
+        await client.post(
+            "/api/v1/categories",
+            json={"name": "c" * 99, "parent_id": root["id"]},
+            headers=h,
+        )
+    ).json()
+    assert len(child["path"]) == 300
+    r = await client.post(
+        "/api/v1/categories",
+        json={"name": "g" * 200, "parent_id": child["id"]},
+        headers=h,
+    )
+    assert r.status_code == 422
+    assert r.json() == {
+        "code": "CATEGORY_PATH_TOO_LONG",
+        "message": "类目路径长度超过 500 字符限制",
+    }
+    listing = await client.get("/api/v1/categories", headers=h)
+    assert [c["name"] for c in listing.json()] == ["r" * 200, "c" * 99]
+
+
 async def test_create_category_unknown_parent_404(
     client: AsyncClient, make_auth: AuthFactory
 ) -> None:

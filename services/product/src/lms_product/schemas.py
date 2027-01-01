@@ -262,7 +262,7 @@ class SkuResponse(BaseModel):
 class ProductImageCreate(BaseModel):
     url: str = Field(min_length=1, max_length=1000)
     kind: str = Field(default="main", min_length=1, max_length=32)
-    sort: int = 0
+    sort: int = Field(default=0, ge=0, le=2_147_483_647)
 
 
 class ProductImageResponse(BaseModel):
