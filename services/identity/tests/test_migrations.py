@@ -117,7 +117,7 @@ async def test_email_uniqueness_is_case_insensitive(
 
 
 @pytest.mark.asyncio
-async def test_m1_permissions_seeded_and_granted_to_tenant_admin(
+async def test_m1_permissions_seeded(
     session_factory: async_sessionmaker[AsyncSession],
 ) -> None:
     async with session_factory() as s:
