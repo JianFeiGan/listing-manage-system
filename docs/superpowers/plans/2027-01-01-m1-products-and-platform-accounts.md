@@ -589,7 +589,11 @@ async def test_development_project_is_tenant_isolated(client, make_auth) -> None
       def authorize_url(self, *, state: str, redirect_uri: str, credentials: PlatformCredentials) -> str: ...
       async def exchange_code(self, *, code: str, redirect_uri: str, credentials: PlatformCredentials) -> OAuthToken: ...
       async def refresh_access_token(self, *, refresh_token: str, credentials: PlatformCredentials) -> OAuthToken: ...
-      async def fetch_shop(self, *, access_token: str) -> ShopIdentity: ...
+      async def fetch_shop(
+          self, *, access_token: str,
+          credentials: PlatformCredentials | None = None,
+          external_id: str | None = None,
+      ) -> ShopIdentity: ...
   ```
 - `adapters/registry.py`：`SUPPORTED_PLATFORMS = ("amazon", "ebay", "tiktok_shop", "temu")`；`def get_adapter(platform: str) -> PlatformAdapter`（未知平台 → `KeyError` / `ValueError`）；四个实例 `AmazonAdapter()`/`EbayAdapter()`/`TikTokShopAdapter()`/`TemuAdapter()`。
 - `adapters/tiktok.py`：类名 `TikTokShopAdapter`，`platform = "tiktok_shop"`。
@@ -598,6 +602,12 @@ async def test_development_project_is_tenant_isolated(client, make_auth) -> None
 - `capabilities()` 按研究文档核实结果给出（未核实不对外承诺）：amazon / ebay 五项全 True；tiktok_shop `ads=False`（Open API 无广告类目），其余 True；temu `settlements=False`（独立结算 API 未核实），其余 True。
 - Temu 无已核实的 refresh token 机制：`TemuAdapter.refresh_access_token` 抛 `PlatformError(code="UNSUPPORTED_REFRESH", message="Temu 不支持 refresh token，需重新授权", retryable=False)`（注释注明依据研究文档 §4.2 / §5.1）；对应 refresh 测试断言抛该 `PlatformError` 且 `code == "UNSUPPORTED_REFRESH"`（`test_temu_refresh_access_token` 断言此行为）。其余平台 refresh 测试正常 mock token endpoint。
 - `fetch_shop` 优先用研究文档已核实的店铺/账号接口；若该平台无已核实店铺信息接口，允许抛 `PlatformError(code="SHOP_INFO_UNVERIFIED", message="该平台店铺信息接口未核实", retryable=False)` 并在代码注释说明（测试与实现一致）。
+- 裁定 M1-16（授权 URL 与拉店签名，依据调研一手原文）：
+  - TikTok `authorize_url` 的 query 参数必须传 `service_id={credentials.client_id}` 与 `state`（调研 §3.2 R1088 Seller/Partner 授权入口已核实参数名为 `service_id`，不是 `app_key`；`service_id` 与 `app_key` 值是否恒等未核实，在注释与已知限制中写明；`redirect_uri` 在 Partner Center 预配置，不进 query）。
+  - TikTok `fetch_shop`：传入 `credentials` 时按调研 R1099 带公共 query 参数 `app_key`、`timestamp`（10 位秒级字符串）、`sign`。GET 无 body，待签串 = `credentials.client_secret + "/authorization/202309/shops" + f"app_key{credentials.client_id}timestamp{timestamp}" + credentials.client_secret`（即 `app_secret + path + 按 key 升序拼接且不含 sign/access_token 的 key+value + app_secret`），`sign = hmac.new(client_secret.encode(), msg.encode(), hashlib.sha256).hexdigest()`（小写 hex；摘要编码格式在注释标「调研未逐字摘录」）。Header 带 `x-tts-access-token: {access_token}` 与 `content-type: application/json`。未传 `credentials` 时直接抛 `PlatformError(code="MISSING_CREDENTIALS", message="TikTok Shop 店铺查询需要签名凭据", retryable=False)`，不发 HTTP 请求。
+  - Amazon `fetch_shop`：传入 `external_id`（OAuth 回调 `selling_partner_id`，调研 R143/R230 已核实为卖家 ID）时用它作为 `ShopIdentity.external_id`；未传时保留现有首个 marketplace id 回退行为并在注释说明（兼容既有测试）。
+  - eBay / Temu 的 `fetch_shop` 签名同步加两个可选参数但忽略，保持现有行为（Temu 仍抛 `SHOP_INFO_UNVERIFIED`）。
+  - 同步调整/新增测试（`services/platform/tests/test_adapters.py`）：改 `test_tiktok_shop_authorize_url_contains_expected_params` 断言 `q["service_id"] == [client_id]` 且 `"app_key" not in q`；改 `test_tiktok_shop_fetch_shop_uses_verified_authorized_shops_endpoint` 传 `credentials=PlatformCredentials(client_id=..., client_secret=...)` 并在测试内用 `hmac`/`hashlib` 独立计算期望 `sign`，断言请求 query 含 `app_key`/`timestamp`/`sign` 且 `sign` 等于期望值；新增 `test_tiktok_shop_fetch_shop_without_credentials_raises_missing_credentials`（断言 `code == "MISSING_CREDENTIALS"` 且 respx route 未被调用）与 `test_amazon_fetch_shop_uses_external_id_when_given`（传 `external_id="A1SELLER123"` 断言 `shop.external_id == "A1SELLER123"`）。
 
 - [ ] **Step 1: 写失败测试** `services/platform/tests/test_adapters.py`（用 `respx` mock httpx）：
   - `test_registry_returns_adapter_for_each_supported_platform`（4 个 platform 都能 `get_adapter`，未知平台抛错）
@@ -635,6 +645,7 @@ async def test_development_project_is_tenant_isolated(client, make_auth) -> None
   - `test_authorize_url_returns_state_and_client_id`
   - `test_complete_authorization_stores_encrypted_tokens`（直查 DB：enc 列不含明文；响应无 token 字段）
   - `test_complete_authorization_rejects_bad_state`
+  - 裁定 M1-16（失败显形，与刷新失败 M1-12 对齐）：`complete_authorization` 捕获 `adapter.exchange_code` 抛出的 `PlatformError` → 抛 `UpstreamError("平台授权码换取 token 失败")`（HTTP 502、`code="UPSTREAM_ERROR"`，`from exc` 保留异常链但不向响应泄露平台原始响应/secret/token；异常发生在首次 `commit()` 前，DB 不写入半成品 `Authorization`）。新增测试 `test_complete_authorization_exchange_failure_returns_502_upstream_error`（先通过 `GET /api/v1/shops/{id}/authorize-url` 拿合法 `state`，respx mock 平台 token 端点返回 400，再 `POST /api/v1/shops/{id}/authorize` → 断言 HTTP 状态 502、响应 JSON `code == "UPSTREAM_ERROR"`、响应文本不含 client_secret；在 `set_tenant` 后查 DB 断言该 shop 无 `status="active"` 的 authorization 记录）。
   - `test_get_valid_access_token_refreshes_when_expiring`（authorization.expires_at = now + 30s，respx mock refresh → 返回新 token 且 DB 更新）
   - `test_get_valid_access_token_returns_cached_token_when_fresh`
   - `test_refresh_failure_marks_authorization_invalid`（respx 400 → 抛 `UpstreamError`（HTTP 502、code `UPSTREAM_ERROR`）；DB status=invalid、last_error 非空）
@@ -739,6 +750,7 @@ async def test_development_project_is_tenant_isolated(client, make_auth) -> None
 - Modify: `infra/migrate.sh:19-22`（`alembic upgrade head` 链追加 `&& cd /app/services/product && alembic upgrade head && cd /app/services/platform && alembic upgrade head`；注释同步）
 - Modify: `infra/env.example`（"必填" 段追加 `CREDENTIAL_ENCRYPTION_KEY=` 及注释：Fernet key，可用 `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"` 生成）
 - Modify: `tests/contract/test_deploy.py`
+- Modify: `tests/contract/test_migrations.py`
 
 **Interfaces:**
 - `tests/contract/test_deploy.py` 更新点：
@@ -767,8 +779,14 @@ async def test_development_project_is_tenant_isolated(client, make_auth) -> None
         assert "cd /app/services/platform && alembic upgrade head" in text
     ```
 
-- [ ] **Step 1: 写失败测试**（上述 `tests/contract/test_deploy.py` 改动）。
-- [ ] **Step 2: 运行确认失败**：`uv run pytest tests/contract/test_deploy.py -q --no-cov` → Expected: FAIL（缺 Dockerfile / 服务块 / 迁移行 / 元组内文件不存在）。
+- 裁定 M1-17（迁移契约与 `infra/migrate.sh` 的 6 服务共享库链对齐，`tests/contract/test_migrations.py` 更新点）：
+  - `MIGRATION_INIS` 末尾按序追加 `"services/product/alembic.ini"`、`"services/platform/alembic.ini"`（顺序 shared → identity → worker → plugin-runner → product → platform，与 `infra/migrate.sh` 完全一致）。
+  - `_assert_version_tables` docstring「四个服务」改为「六个服务」；`version_tables` 字典追加 `"alembic_version_product": "0001_product_init"` 与 `"alembic_version_platform": "0001_platform_init"`（两者均在 `public` schema，已在 `env.py` 核实 `version_table` 未指定 schema）。
+  - `_assert_app_user_grants` 的 `checks` 追加 `"product schema": "SELECT has_schema_privilege('app_user', 'product', 'USAGE')"`、`"platform schema": "SELECT has_schema_privilege('app_user', 'platform', 'USAGE')"`、`"product.spu SELECT": "SELECT has_table_privilege('app_user', 'product.spu', 'SELECT')"`、`"product.spu INSERT": "SELECT has_table_privilege('app_user', 'product.spu', 'INSERT')"`、`"platform.shop SELECT": "SELECT has_table_privilege('app_user', 'platform.shop', 'SELECT')"`、`"platform.shop INSERT": "SELECT has_table_privilege('app_user', 'platform.shop', 'INSERT')"`；实际查询元组追加 `"product.spu"`、`"platform.shop"`（两表 FORCE RLS，未 `set_tenant` 时 `count(*)` 应为 0，现有 `== 0` 断言直接成立）。
+  - `test_all_services_migrate_on_one_database_with_app_user_grants` docstring「四个迁移」改为「六个迁移」；文件顶部 `MIGRATION_INIS` 上方注释同步补全 6 个迁移；`infra/migrate.sh` 第 2 行注释改为 `# 以 admin 角色（POSTGRES_USER）执行全部数据库迁移：shared / identity / worker / plugin-runner / product / platform。`。
+  - 不得改动 `tests/contract/test_migrations.py` 文件名，也不得用 `sys.modules.pop` 变通。
+- [ ] **Step 1: 写失败测试**（上述 `tests/contract/test_deploy.py` 与 `tests/contract/test_migrations.py` 改动）。
+- [ ] **Step 2: 运行确认失败**：`uv run pytest tests/contract/test_deploy.py -q --no-cov` → Expected: FAIL（缺 Dockerfile / 服务块 / 迁移行 / 元组内文件不存在）；另运行 `uv run pytest tests/contract/test_migrations.py -q --no-cov` 确认 6 个迁移在同一共享库依次执行且授权断言通过（Task 3/8 迁移已存在，此测试为契约补齐）。
 - [ ] **Step 3: 实现** Dockerfile、compose、migrate.sh、env.example。
 - [ ] **Step 4: 运行**：`uv run pytest tests/contract -q --no-cov`、全量 `uv run pytest -q` → Expected: PASS；`POSTGRES_PASSWORD=x RABBITMQ_PASSWORD=x JWT_SECRET=x CREDENTIAL_ENCRYPTION_KEY=x docker compose -f infra/docker-compose.yml config -q`（docker compose v2 可用时）→ 退出码 0。
 - [ ] **Step 5: Commit**：`git add -A && git commit -m "chore(infra): add product and platform services to compose, migrations and contract tests"`
@@ -784,6 +802,7 @@ async def test_development_project_is_tenant_isolated(client, make_auth) -> None
 - Modify: `docs/superpowers/specs/2026-12-31-listing-manage-system-design.md`（变更记录追加一行 M1 交付记录）
 - Create/确认：`docs/project/reviews/2027-01-01-platform-api-research.md`（调研 worker 产出，若存在则一并 `git add`）
 - Create: `tests/contract/test_m1_docs.py`
+- 裁定补充（写入 README 或部署说明与已知限制）：eBay 的 `OAUTH_REDIRECT_URI` 在 eBay 环境必须设为 Developer 后台注册的 RuName；Amazon OAuth 回调携带 `selling_partner_id` 与 `spapi_oauth_code`（`spapi_oauth_code` 5 分钟有效）；已知限制如实列出：TikTok `service_id` 与 `app_key` 值是否恒等未核实、TikTok HMAC-SHA256 摘要 hex 编码调研未逐字摘录、Temu 无 refresh token 需重新授权（M1-10）、M1 不做跨租户后台定时刷新（M1-2）。
 
 **Interfaces:**
 - `tests/contract/test_m1_docs.py` 断言文档状态与交付一致（纯文本检查，不引第三方库）：
