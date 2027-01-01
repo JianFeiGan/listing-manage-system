@@ -560,6 +560,23 @@ async def test_platform_error_from_5xx_is_retryable(code: str) -> None:
         assert exc_info.value.retryable is True
 
 
+@pytest.mark.parametrize("code", SUPPORTED_PLATFORMS)
+async def test_platform_error_from_429_is_retryable(code: str) -> None:
+    with respx.mock() as router:
+        _mock_error_for(router, code, 429, {"error": "rate_limited"})
+        adapter = get_adapter(code)
+        with pytest.raises(PlatformError) as exc_info:
+            if code == "temu":
+                await adapter.exchange_code(
+                    code="c", redirect_uri="r", credentials=CREDENTIALS
+                )
+            else:
+                await adapter.refresh_access_token(
+                    refresh_token="refresh-token-secret-value", credentials=CREDENTIALS
+                )
+        assert exc_info.value.retryable is True
+
+
 async def test_network_timeout_is_retryable() -> None:
     with respx.mock() as router:
         from httpx import ReadTimeout

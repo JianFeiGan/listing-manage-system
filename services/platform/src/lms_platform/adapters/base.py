@@ -149,7 +149,7 @@ async def request_json(
         raise PlatformError(
             code=safe_code or f"HTTP_{resp.status_code}",
             message=message,
-            retryable=resp.status_code >= 500,
+            retryable=resp.status_code >= 500 or resp.status_code == 429,
             raw=raw,
         )
 

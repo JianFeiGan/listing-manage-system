@@ -5,6 +5,7 @@ from uuid import UUID, uuid4
 
 import jwt
 from lms_shared.errors import AppError, ConflictError, NotFoundError
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from lms_platform import service
@@ -141,7 +142,12 @@ async def complete_authorization(
         )
         session.add(auth)
     _apply_token(auth, token, cipher)
-    await session.commit()
+    try:
+        await session.commit()
+    except IntegrityError as exc:
+        # 并发首次授权命中 uq_authorization_tenant_shop：回滚并转 409
+        await session.rollback()
+        raise ConflictError("店铺授权已存在或并发更新冲突") from exc
     return auth
 
 

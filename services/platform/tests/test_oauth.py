@@ -752,3 +752,58 @@ async def test_ebay_redirect_uri_falls_back_to_oauth_redirect_uri_when_unset(
     assert r_url.status_code == 200
     query = parse_qs(urlsplit(r_url.json()["authorize_url"]).query)
     assert query["redirect_uri"] == ["https://app.example.com/fallback-cb"]
+
+
+async def test_complete_authorization_unique_conflict_returns_409(
+    client: AsyncClient,
+    make_auth: AuthFactory,
+    session_factory: async_sessionmaker[AsyncSession],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    oauth = _oauth_module()
+    tid = uuid4()
+    shop, h = await _setup_shop(client, make_auth, tid)
+    shop_id = shop["id"]
+    state = (await client.get(f"/api/v1/shops/{shop_id}/authorize-url", headers=h)).json()[
+        "state"
+    ]
+    access_token = "conflict-access-token-secret"
+    refresh_token = "conflict-refresh-token-secret"
+    with respx.mock() as router:
+        router.post("https://api.amazon.com/auth/o2/token").mock(
+            return_value=Response(
+                200,
+                json={
+                    "access_token": access_token,
+                    "refresh_token": refresh_token,
+                    "expires_in": 3600,
+                    "token_type": "bearer",
+                },
+            )
+        )
+        r1 = await client.post(
+            f"/api/v1/shops/{shop_id}/authorize",
+            json={"code": "code-1", "state": state},
+            headers=h,
+        )
+        assert r1.status_code == 200
+
+        # 模拟并发首次授权：另一请求已先落库，本请求查不到授权行而走插入，命中唯一约束
+        async def _no_authorization(*args: Any, **kwargs: Any) -> None:
+            return None
+
+        monkeypatch.setattr(oauth.service, "get_authorization", _no_authorization)
+        r2 = await client.post(
+            f"/api/v1/shops/{shop_id}/authorize",
+            json={"code": "code-2", "state": state},
+            headers=h,
+        )
+    assert r2.status_code == 409
+    assert r2.json() == {
+        "code": "CONFLICT",
+        "message": "店铺授权已存在或并发更新冲突",
+    }
+    assert access_token not in r2.text and refresh_token not in r2.text
+    row = await _fetch_auth_row(session_factory, tid, UUID(shop_id))
+    assert row is not None and row.status == "active"
+    assert _cipher().decrypt(row.access_token_enc) == access_token
