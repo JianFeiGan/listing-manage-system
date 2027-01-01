@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 🔒 安全漏洞 / Security vulnerability
+    url: https://github.com/JianFeiGan/listing-manage-system/security/advisories/new
+    about: 请不要在公开 Issue 中披露安全漏洞，请使用 GitHub 私有漏洞报告。
+  - name: 📚 文档 / Documentation
+    url: https://github.com/JianFeiGan/listing-manage-system#-文档
+    about: 设计文档、技术架构详细设计与工程规范
