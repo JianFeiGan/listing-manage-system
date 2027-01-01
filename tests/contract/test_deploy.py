@@ -11,7 +11,7 @@ def test_compose_has_core_dependencies() -> None:
 
 
 def test_every_service_has_dockerfile() -> None:
-    for svc in ("identity", "gateway", "worker", "plugin-runner", "product", "platform"):
+    for svc in ("identity", "gateway", "worker", "plugin-runner", "product", "supply","platform"):
         assert (ROOT / "services" / svc / "Dockerfile").exists()
 
 
@@ -57,7 +57,7 @@ def test_worker_dockerfile_runs_module_not_uvicorn() -> None:
 
 
 def test_dockerfiles_base_image_uv_sync_and_no_secrets() -> None:
-    for svc in ("identity", "gateway", "worker", "plugin-runner", "product", "platform"):
+    for svc in ("identity", "gateway", "worker", "plugin-runner", "product", "supply","platform"):
         text = (ROOT / "services" / svc / "Dockerfile").read_text(encoding="utf-8")
         assert "python:3.12-slim" in text
         assert "uv sync --frozen --no-dev" in text
@@ -141,3 +141,25 @@ def test_migrate_script_upgrades_product_and_platform() -> None:
     text = (ROOT / "infra" / "migrate.sh").read_text(encoding="utf-8")
     assert "cd /app/services/product && alembic upgrade head" in text
     assert "cd /app/services/platform && alembic upgrade head" in text
+
+
+def test_compose_has_supply_service_internal_only() -> None:
+    compose = (ROOT / "infra" / "docker-compose.yml").read_text(encoding="utf-8")
+    block = _compose_service_block(compose, "supply")
+    assert "dockerfile: services/supply/Dockerfile" in block
+    assert "PRODUCT_URL: http://product:8000" in block
+    assert "INTERNAL_API_TOKEN:?" in block
+    assert "JWT_SECRET:?" in block
+    assert not re.search(r"(?m)^\s+ports\s*:", block)
+    assert "INTERNAL_API_TOKEN:?" in _compose_service_block(compose, "product")
+
+
+def test_gateway_routes_supply_upstream_in_compose() -> None:
+    compose = (ROOT / "infra" / "docker-compose.yml").read_text(encoding="utf-8")
+    block = _compose_service_block(compose, "gateway")
+    assert "SUPPLY_URL: http://supply:8000" in block
+
+
+def test_migrate_script_upgrades_supply() -> None:
+    text = (ROOT / "infra" / "migrate.sh").read_text(encoding="utf-8")
+    assert "cd /app/services/supply && alembic upgrade head" in text

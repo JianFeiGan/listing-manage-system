@@ -18,6 +18,7 @@ os.environ.setdefault("JWT_SECRET", TEST_JWT_SECRET)
 os.environ.setdefault("REDIS_URL", "redis://localhost:6379/0")
 os.environ.setdefault("IDENTITY_URL", "http://identity.test")
 os.environ.setdefault("PRODUCT_URL", "http://product.test")
+os.environ.setdefault("SUPPLY_URL", "http://supply.test")
 os.environ.setdefault("platform_URL", "http://platform.test")
 
 

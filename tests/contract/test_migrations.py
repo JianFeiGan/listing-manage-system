@@ -15,7 +15,8 @@ ROOT = Path(__file__).resolve().parents[2]
 APP_DB_USER = "app_user"
 APP_DB_PASSWORD = "password"
 
-# 同一共享库依次执行 shared / identity / worker / plugin-runner / product / platform 迁移
+# 同一共享库依次执行 shared / identity / worker / plugin-runner / product / platform / supply
+# 七个服务的迁移
 MIGRATION_INIS = (
     "packages/shared/alembic.ini",
     "services/identity/alembic.ini",
@@ -23,6 +24,7 @@ MIGRATION_INIS = (
     "services/plugin-runner/alembic.ini",
     "services/product/alembic.ini",
     "services/platform/alembic.ini",
+    "services/supply/alembic.ini",
 )
 
 
@@ -76,6 +78,14 @@ async def _assert_app_user_grants(admin_url: str) -> None:
                 "product.spu INSERT": (
                     "SELECT has_table_privilege('app_user', 'product.spu', 'INSERT')"
                 ),
+                "supply.inventory_balance SELECT": (
+                    "SELECT has_table_privilege('app_user', "
+                    "'supply.inventory_balance', 'SELECT')"
+                ),
+                "supply.inventory_ledger INSERT": (
+                    "SELECT has_table_privilege('app_user', "
+                    "'supply.inventory_ledger', 'INSERT')"
+                ),
                 "platform.shop SELECT": (
                     "SELECT has_table_privilege('app_user', 'platform.shop', 'SELECT')"
                 ),
@@ -85,6 +95,24 @@ async def _assert_app_user_grants(admin_url: str) -> None:
             }
             for label, sql in checks.items():
                 assert (await conn.execute(text(sql))).scalar_one() is True, label
+
+            # inventory_ledger 为 append-only 账本：app_user 不得拥有 UPDATE / DELETE 权限
+            assert (
+                await conn.execute(
+                    text(
+                        "SELECT has_table_privilege('app_user', "
+                        "'supply.inventory_ledger', 'UPDATE')"
+                    )
+                )
+            ).scalar_one() is False
+            assert (
+                await conn.execute(
+                    text(
+                        "SELECT has_table_privilege('app_user', "
+                        "'supply.inventory_ledger', 'DELETE')"
+                    )
+                )
+            ).scalar_one() is False
 
             # 实际查询不报权限错误（空表返回 0 行）
             for table in (
@@ -104,7 +132,7 @@ async def _assert_app_user_grants(admin_url: str) -> None:
 
 
 async def _assert_version_tables(admin_url: str) -> None:
-    """六个服务各自独立的 alembic 版本表都存在且各有一条 head 记录。"""
+    """七个服务各自独立的 alembic 版本表都存在且各有一条 head 记录。"""
     engine = create_async_engine(admin_url, poolclass=NullPool)
     try:
         async with engine.connect() as conn:
@@ -122,6 +150,7 @@ async def _assert_version_tables(admin_url: str) -> None:
                 "alembic_version_worker": "0001_worker_init",
                 "alembic_version_plugin_runner": "0001_plugin_init",
                 "alembic_version_product": "0002_product_m1_fields",
+                "alembic_version_supply": "0001_supply_init",
                 "alembic_version_platform": "0001_platform_init",
             }
             assert set(version_tables) <= set(tables)
@@ -137,7 +166,7 @@ async def _assert_version_tables(admin_url: str) -> None:
 def test_all_services_migrate_on_one_database_with_app_user_grants(
     monkeypatch,
 ) -> None:
-    """复现 C1：同一共享库连续执行六个迁移必须成功，且 app_user 有 DML 权限。"""
+    """复现 C1：同一共享库连续执行七个迁移必须成功，且 app_user 有 DML 权限。"""
     with PostgresContainer("postgres:16-alpine") as pg:
         admin_url = pg.get_connection_url().replace(
             "postgresql+psycopg2", "postgresql+asyncpg"

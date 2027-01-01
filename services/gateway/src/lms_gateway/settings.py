@@ -11,6 +11,7 @@ class GatewaySettings(BaseSettings):
     identity_url: str = "http://localhost:8001"
     product_url: str = "http://localhost:8002"
     platform_url: str = "http://localhost:8003"
+    supply_url: str = "http://localhost:8004"
     rate_limit_per_minute: int = 100
     redis_url: str = "redis://localhost:6379/0"
 
