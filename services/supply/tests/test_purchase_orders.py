@@ -567,3 +567,50 @@ async def test_purchase_order_sku_not_found_404(
     )
     assert empty_lines.status_code == 422
     assert mock_sku_resolve.calls >= 1
+
+
+async def test_purchase_order_lines_exceed_500_limit_422(
+    client: AsyncClient, make_auth: Any, mock_sku_resolve: Any
+) -> None:
+    tenant_id = uuid4()
+    auth = make_auth(tenant_id)
+    supplier = await _make_supplier(client, auth)
+    sku = str(uuid4())
+    too_many = [{"sku_id": sku, "qty": 1, "price": "1.00"} for _ in range(501)]
+
+    resp = await client.post(
+        "/api/v1/purchase-orders",
+        json=_po_payload(supplier["id"], too_many),
+        headers=auth,
+    )
+    assert resp.status_code == 422
+
+    listed = await client.get("/api/v1/purchase-orders", headers=auth)
+    assert listed.json()["total"] == 0
+    assert mock_sku_resolve.calls == 0
+
+
+async def test_purchase_order_currency_must_be_three_chars_422(
+    client: AsyncClient, make_auth: Any, mock_sku_resolve: Any
+) -> None:
+    tenant_id = uuid4()
+    auth = make_auth(tenant_id)
+    supplier = await _make_supplier(client, auth)
+    lines = [{"sku_id": str(uuid4()), "qty": 1, "price": "1.00"}]
+
+    too_short = await client.post(
+        "/api/v1/purchase-orders",
+        json=_po_payload(supplier["id"], lines, currency="CN"),
+        headers=auth,
+    )
+    assert too_short.status_code == 422
+
+    too_long = await client.post(
+        "/api/v1/purchase-orders",
+        json=_po_payload(supplier["id"], lines, currency="CNYY"),
+        headers=auth,
+    )
+    assert too_long.status_code == 422
+
+    listed = await client.get("/api/v1/purchase-orders", headers=auth)
+    assert listed.json()["total"] == 0

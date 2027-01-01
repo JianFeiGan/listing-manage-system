@@ -200,10 +200,10 @@ class PurchaseOrderLineCreate(BaseModel):
 class PurchaseOrderCreate(BaseModel):
     code: str = Field(min_length=1, max_length=64)
     supplier_id: UUID
-    currency: str = Field(default="CNY", min_length=1, max_length=3)
+    currency: str = Field(default="CNY", min_length=3, max_length=3)
     expected_at: datetime | None = None
     remark: str | None = Field(default=None, max_length=500)
-    lines: list[PurchaseOrderLineCreate] = Field(min_length=1)
+    lines: list[PurchaseOrderLineCreate] = Field(min_length=1, max_length=500)
     idempotency_key: str | None = Field(default=None, min_length=1, max_length=128)
 
 
