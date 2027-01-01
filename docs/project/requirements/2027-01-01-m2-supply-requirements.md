@@ -33,7 +33,7 @@ V1 采用「12 模块全量交付，按 M1–M8 里程碑推进」路线。M1 �
   - 状态机（design §4.2）：`draft → pending_approval → approved → ordered → partially_received → received → closed`，旁路 `cancelled`。
   - 动作接口：`POST /api/v1/purchase-orders/{id}/transitions`，action 枚举：`submit`（draft→pending_approval）、`approve`（pending_approval→approved，需 `supply:approve`，写 approval_record）、`reject`（pending_approval→draft 或 rejected 备注退回，写 approval_record，回到 draft 以便修改重提）、`order`（approved→ordered）、`cancel`（draft/pending_approval/approved → cancelled；已 ordered 且有收货不允许取消）、`close`（received→closed）、`receive`（approved/ordered/partially_received 下收货，body 带 `lines:[{line_id, qty}]`）。
   - 收货（`receive`）：一次事务内更新 `received_qty`、按累计收货更新主单状态（全部行收齐→`received`，部分→`partially_received`）、按行生成入库（见 §3.2 库存联动），写 outbox 事件。
-  - 采购退货：`purchase_return` + `purchase_return_line`（状态 `draft → confirmed → completed` / `cancelled`；确认时按退货行扣减对应仓库库存并写 `purchase_return_out` 流水，库存不足 409）。
+  - 采购退货：`purchase_return` + `purchase_return_line`（状态 `draft → completed` / `cancelled`；`confirm` 在同一事务内按退货行扣减对应仓库库存、写 `purchase_return_out` 流水并置为 `completed`（库存不足 409 整体回滚））。
   - 幂等：创建采购单支持请求头 `Idempotency-Key` 或 body `idempotency_key`，`(tenant_id, idempotency_key)` 唯一约束（§5.5）。
   - 验收：全状态机合法流转通过；非法流转（如 draft 直接 approve、closed 后 receive、未收货直接 close）一律 409；缺审批权限返回 403；并发/重复收货不超额（累计 `received_qty` 不超过 `qty`，超出 409）；`purchase_order → receive → 入库 → 库存流水 → 余额` 端到端测试通过。
 
