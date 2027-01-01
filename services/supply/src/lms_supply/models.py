@@ -359,6 +359,7 @@ class InventoryLedger(Base):
             "sku_id",
             "occurred_at",
         ),
+        Index("ix_supply_inventory_ledger_tenant_ref", "tenant_id", "ref_type", "ref_id"),
         {"schema": SCHEMA},
     )
 
@@ -708,6 +709,12 @@ class TrackingEvent(Base):
             ["tenant_id", "shipment_id"],
             ["supply.shipment.tenant_id", "supply.shipment.id"],
             name="fk_tracking_event_shipment",
+        ),
+        Index(
+            "ix_supply_tracking_event_tenant_shipment_time",
+            "tenant_id",
+            "shipment_id",
+            "happened_at",
         ),
         {"schema": SCHEMA},
     )

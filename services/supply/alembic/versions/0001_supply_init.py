@@ -341,6 +341,12 @@ def upgrade() -> None:
         ["tenant_id", "warehouse_id", "sku_id", "occurred_at"],
         schema=SCHEMA,
     )
+    op.create_index(
+        "ix_supply_inventory_ledger_tenant_ref",
+        "inventory_ledger",
+        ["tenant_id", "ref_type", "ref_id"],
+        schema=SCHEMA,
+    )
 
     op.create_table(
         "stock_transfer",
@@ -603,6 +609,12 @@ def upgrade() -> None:
         ),
         sa.PrimaryKeyConstraint("id"),
         sa.UniqueConstraint("tenant_id", "id", name="uq_tracking_event_tenant_id_id"),
+        schema=SCHEMA,
+    )
+    op.create_index(
+        "ix_supply_tracking_event_tenant_shipment_time",
+        "tracking_event",
+        ["tenant_id", "shipment_id", "happened_at"],
         schema=SCHEMA,
     )
 

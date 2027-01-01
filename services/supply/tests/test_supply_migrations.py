@@ -29,6 +29,24 @@ SUPPLY_TABLES = {
 }
 
 
+async def test_supply_migration_creates_ledger_ref_and_tracking_time_indexes(
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    """设计细化 §4.2：流水按来源单据查询索引 + 物流轨迹按运单时间查询索引。"""
+    async with session_factory() as s:
+        indexes = set(
+            (
+                await s.execute(
+                    text("SELECT indexname FROM pg_indexes WHERE schemaname = 'supply'")
+                )
+            )
+            .scalars()
+            .all()
+        )
+    assert "ix_supply_inventory_ledger_tenant_ref" in indexes
+    assert "ix_supply_tracking_event_tenant_shipment_time" in indexes
+
+
 async def test_supply_migration_creates_21_tables_with_forced_rls(
     pg_url: str, session_factory: async_sessionmaker[AsyncSession]
 ) -> None:
