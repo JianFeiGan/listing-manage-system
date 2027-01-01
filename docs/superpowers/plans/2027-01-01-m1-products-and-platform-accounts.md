@@ -221,7 +221,7 @@ async def test_m1_permissions_seeded_and_granted_to_tenant_admin(
 - Create: `services/product/src/lms_product/service.py`（`_session_factory_for(state)` + `get_session(request)`，照 identity 现有写法）
 - Create: `services/product/src/lms_product/main.py`（`create_app()`：FastAPI title `lms-product`、lifespan `configure_logging("product")` + 关闭时 dispose engine、`setup_observability(application, "product")`、`AppError` → `JSONResponse(status_code=exc.status_code, content={"code": exc.code, "message": exc.message})`）
 - Create: `services/product/alembic.ini`（照 identity，`script_location = %(here)s/alembic`）、`services/product/alembic/env.py`（照 identity，**`version_table="alembic_version_product"`**，离线/在线两处都设）、`services/product/alembic/versions/0001_product_init.py`（`revision = "0001_product_init"`）
-- Create: `services/product/tests/conftest.py`、`services/product/tests/test_migrations.py`
+- Create: `services/product/tests/conftest.py`、`services/product/tests/test_product_migrations.py`
 - Modify: 根 `pyproject.toml` `[tool.coverage.run].source` 追加 `"lms_product"`
 
 **Interfaces:**
@@ -245,7 +245,7 @@ async def test_m1_permissions_seeded_and_granted_to_tenant_admin(
 - `service.get_session(request: Request) -> AsyncIterator[AsyncSession]`：取 `request.app.state.session_factory`（懒创建，参考 identity `_session_factory_for`）。
 - `tests/conftest.py`：`pg_url`（PostgresContainer postgres:16-alpine）→ `migrated_db`（子进程 `python -m alembic -c services/product/alembic.ini upgrade head`，`_create_app_role` 建 `app_user` 并授权 product schema，`DATABASE_URL` 换成 app_user 连接）→ `session_factory`（NullPool）→ autouse `_truncate_product_tables`（TRUNCATE 全部 10 张表 CASCADE）→ `client`（ASGITransport + `lms_product.main.app`，用后 dispose）。
 
-- [ ] **Step 1: 写失败测试** `services/product/tests/test_migrations.py`
+- [ ] **Step 1: 写失败测试** `services/product/tests/test_product_migrations.py`
 
 ```python
 PRODUCT_TABLES = {
@@ -272,7 +272,7 @@ async def test_migration_creates_product_tables_with_forced_rls(session_factory)
             assert "app.tenant_id" in quals[t] and "NULLIF" in quals[t]
 ```
 
-- [ ] **Step 2: 运行确认失败**：`uv run pytest services/product/tests/test_migrations.py -q --no-cov` → Expected: FAIL（无该服务/迁移）
+- [ ] **Step 2: 运行确认失败**：`uv run pytest services/product/tests/test_product_migrations.py -q --no-cov` → Expected: FAIL（无该服务/迁移）
 - [ ] **Step 3: 实现** 上述文件（models.py 用 `Mapped`/`mapped_column`，`__table_args__` 带 schema `product`；`0001_product_init.py` 显式 `op.create_table` + RLS `op.execute`）。
 - [ ] **Step 4: 运行**：`uv run sync --all-packages`（或 `uv sync --all-packages`）→ `uv run pytest services/product/tests -q --no-cov` PASS；`uv run pytest -q`（全量，覆盖率仍 ≥ 80）；`uv run ruff check .`、`uv run mypy packages services` PASS；Expected: PASS。
 - [ ] **Step 5: Commit**：`git add -A && git commit -m "feat(product): service skeleton, models and migration"`
@@ -484,7 +484,7 @@ async def test_development_project_is_tenant_isolated(client, make_auth) -> None
 - Create: `services/platform/src/lms_platform/__init__.py`、`models.py`、`service.py`、`main.py`（title `lms-platform`，`configure_logging("platform")`、`setup_observability(application, "platform")`、AppError handler，同 Task 3）
 - Create: `services/platform/src/lms_platform/settings.py`：`PlatformSettings(BaseServiceSettings)` 追加 `credential_encryption_key: str`、`oauth_redirect_uri: str = "http://localhost/api/v1/oauth/callback"`、`token_refresh_skew_seconds: int = 300`
 - Create: `services/platform/alembic.ini`、`alembic/env.py`（**`version_table="alembic_version_platform"`**）、`alembic/versions/0001_platform_init.py`（`revision = "0001_platform_init"`）
-- Create: `services/platform/tests/conftest.py`、`tests/test_migrations.py`
+- Create: `services/platform/tests/conftest.py`、`services/platform/tests/test_platform_migrations.py`
 - Modify: 根 `pyproject.toml` coverage source 追加 `"lms_platform"`
 
 **Interfaces:**
@@ -501,7 +501,7 @@ async def test_development_project_is_tenant_isolated(client, make_auth) -> None
 - 迁移末尾 DO 块授权同 Task 3（schema `platform`）。
 - `tests/conftest.py` 照 Task 3，额外 setenv `CREDENTIAL_ENCRYPTION_KEY`（测试用 `Fernet.generate_key().decode()` 固定值即可）。
 
-- [ ] **Step 1: 写失败测试** `services/platform/tests/test_migrations.py`：`test_migration_creates_platform_tables_with_forced_rls`（表集合 `platform_account, shop, credential, authorization, rate_limit_quota`、relrowsecurity+relforcerowsecurity 全 True、policy qual 含 `app.tenant_id` + `NULLIF`）。
+- [ ] **Step 1: 写失败测试** `services/platform/tests/test_platform_migrations.py`：`test_migration_creates_platform_tables_with_forced_rls`（表集合 `platform_account, shop, credential, authorization, rate_limit_quota`、relrowsecurity+relforcerowsecurity 全 True、policy qual 含 `app.tenant_id` + `NULLIF`）。
 - [ ] **Step 2: 运行确认失败**：`uv run pytest services/platform/tests -q --no-cov` → Expected: FAIL
 - [ ] **Step 3: 实现**。
 - [ ] **Step 4: 运行**：`uv sync --all-packages` → `uv run pytest services/platform/tests -q --no-cov` PASS；全量 `uv run pytest -q`、ruff、mypy PASS；Expected: PASS。
