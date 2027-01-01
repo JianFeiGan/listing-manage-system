@@ -317,3 +317,99 @@ class PurchaseReturnListResponse(BaseModel):
 
 class PurchaseReturnTransitionRequest(BaseModel):
     action: Literal["confirm", "cancel"]
+
+
+class StockTransferLineCreate(BaseModel):
+    sku_id: UUID
+    qty: int = Field(gt=0)
+
+
+class StockTransferCreate(BaseModel):
+    code: str = Field(min_length=1, max_length=64)
+    from_warehouse_id: UUID
+    to_warehouse_id: UUID
+    lines: list[StockTransferLineCreate] = Field(min_length=1, max_length=500)
+
+
+class StockTransferLineResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    sku_id: UUID
+    qty: int
+
+
+class StockTransferResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    code: str
+    from_warehouse_id: UUID
+    to_warehouse_id: UUID
+    status: str
+    created_at: datetime
+    updated_at: datetime | None
+
+
+class StockTransferDetailResponse(StockTransferResponse):
+    lines: list[StockTransferLineResponse]
+
+
+class StockTransferListResponse(BaseModel):
+    items: list[StockTransferResponse]
+    total: int
+    page: int
+    page_size: int
+
+
+class StockTransferTransitionRequest(BaseModel):
+    action: Literal["ship", "receive", "cancel"]
+
+
+class StockCountCreate(BaseModel):
+    code: str = Field(min_length=1, max_length=64)
+    warehouse_id: UUID
+
+
+class StockCountLineUpsert(BaseModel):
+    sku_id: UUID
+    counted_qty: int = Field(ge=0)
+
+
+class StockCountLinesUpdate(BaseModel):
+    lines: list[StockCountLineUpsert] = Field(min_length=1, max_length=1000)
+
+
+class StockCountLineResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    sku_id: UUID
+    book_qty: int
+    counted_qty: int | None
+
+
+class StockCountResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    code: str
+    warehouse_id: UUID
+    status: str
+    created_at: datetime
+    updated_at: datetime | None
+
+
+class StockCountDetailResponse(StockCountResponse):
+    lines: list[StockCountLineResponse]
+
+
+class StockCountListResponse(BaseModel):
+    items: list[StockCountResponse]
+    total: int
+    page: int
+    page_size: int
+
+
+class StockCountTransitionRequest(BaseModel):
+    action: Literal["start", "complete", "cancel"]

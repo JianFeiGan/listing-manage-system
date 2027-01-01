@@ -99,3 +99,52 @@ async def apply_on_hand_change(
         ),
     )
     return balance
+
+
+async def add_in_transit(
+    session: AsyncSession,
+    *,
+    tenant_id: UUID,
+    warehouse_id: UUID,
+    sku_id: UUID,
+    delta: int,
+) -> InventoryBalance:
+    """调整在途库存 in_transit（不 commit，由外层统一提交）。
+
+    与 apply_on_hand_change 共用同一把 (tenant, warehouse, sku) 事务级 advisory lock；
+    只改 in_transit 与 version，不改 on_hand/available，不写 inventory_ledger、不写 outbox。
+    结果不得为负，否则抛 ConflictError("在途库存不足")。
+    """
+    await session.execute(
+        text("SELECT pg_advisory_xact_lock(hashtextextended(:k, 0))"),
+        {"k": f"{tenant_id}:{warehouse_id}:{sku_id}"},
+    )
+    balance = (
+        await session.execute(
+            select(InventoryBalance)
+            .where(
+                InventoryBalance.tenant_id == tenant_id,
+                InventoryBalance.warehouse_id == warehouse_id,
+                InventoryBalance.sku_id == sku_id,
+            )
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one_or_none()
+    if balance is None:
+        balance = InventoryBalance(
+            tenant_id=tenant_id,
+            warehouse_id=warehouse_id,
+            sku_id=sku_id,
+            on_hand=0,
+            available=0,
+            in_transit=0,
+        )
+        session.add(balance)
+        await session.flush()
+    if balance.in_transit + delta < 0:
+        raise ConflictError("在途库存不足")
+    balance.in_transit = balance.in_transit + delta
+    balance.version += 1
+    await session.flush()
+    return balance
