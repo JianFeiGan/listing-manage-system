@@ -11,7 +11,7 @@ from lms_shared.logging import configure_logging
 from lms_shared.observability import setup_observability
 from lms_shared.relay import run_relay_forever
 
-from lms_supply.api import inventory, suppliers, warehouses
+from lms_supply.api import inventory, purchase, suppliers, warehouses
 from lms_supply.service import _session_factory_for
 from lms_supply.settings import SupplySettings
 
@@ -49,6 +49,7 @@ def create_app() -> FastAPI:
     application.include_router(warehouses.router)
     application.include_router(inventory.router)
     application.include_router(suppliers.router)
+    application.include_router(purchase.router)
 
     @application.exception_handler(AppError)
     async def _handle_app_error(request: Request, exc: AppError) -> JSONResponse:

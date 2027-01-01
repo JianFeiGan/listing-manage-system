@@ -189,3 +189,131 @@ class SourcingOfferListResponse(BaseModel):
     total: int
     page: int
     page_size: int
+
+
+class PurchaseOrderLineCreate(BaseModel):
+    sku_id: UUID
+    qty: int = Field(gt=0)
+    price: Decimal = Field(ge=0)
+
+
+class PurchaseOrderCreate(BaseModel):
+    code: str = Field(min_length=1, max_length=64)
+    supplier_id: UUID
+    currency: str = Field(default="CNY", min_length=1, max_length=3)
+    expected_at: datetime | None = None
+    remark: str | None = Field(default=None, max_length=500)
+    lines: list[PurchaseOrderLineCreate] = Field(min_length=1)
+    idempotency_key: str | None = Field(default=None, min_length=1, max_length=128)
+
+
+class PurchaseOrderLineResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    sku_id: UUID
+    qty: int
+    price: Decimal
+    received_qty: int
+
+
+class PurchaseOrderResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    code: str
+    supplier_id: UUID
+    status: str
+    total_amount: Decimal
+    currency: str
+    expected_at: datetime | None
+    remark: str | None
+    created_at: datetime
+    updated_at: datetime | None
+
+
+class PurchaseOrderDetailResponse(PurchaseOrderResponse):
+    lines: list[PurchaseOrderLineResponse]
+
+
+class PurchaseOrderListResponse(BaseModel):
+    items: list[PurchaseOrderResponse]
+    total: int
+    page: int
+    page_size: int
+
+
+class PurchaseOrderReceiveLine(BaseModel):
+    line_id: UUID
+    qty: int = Field(gt=0)
+
+
+class PurchaseOrderTransitionRequest(BaseModel):
+    action: Literal["submit", "approve", "reject", "order", "cancel", "close", "receive"]
+    comment: str | None = None
+    warehouse_id: UUID | None = None
+    lines: list[PurchaseOrderReceiveLine] | None = Field(default=None, min_length=1)
+
+
+class ApprovalRecordResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    biz_type: str
+    biz_id: UUID
+    node: str
+    approver_id: UUID
+    decision: str
+    comment: str | None
+    created_at: datetime
+
+
+class PurchaseReturnLineCreate(BaseModel):
+    sku_id: UUID
+    qty: int = Field(gt=0)
+    price: Decimal = Field(ge=0)
+
+
+class PurchaseReturnCreate(BaseModel):
+    code: str = Field(min_length=1, max_length=64)
+    po_id: UUID
+    warehouse_id: UUID
+    reason: str | None = Field(default=None, max_length=500)
+    lines: list[PurchaseReturnLineCreate] = Field(min_length=1)
+
+
+class PurchaseReturnLineResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    sku_id: UUID
+    qty: int
+    price: Decimal
+
+
+class PurchaseReturnResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    code: str
+    po_id: UUID
+    warehouse_id: UUID
+    status: str
+    reason: str | None
+    created_at: datetime
+    updated_at: datetime | None
+
+
+class PurchaseReturnDetailResponse(PurchaseReturnResponse):
+    lines: list[PurchaseReturnLineResponse]
+
+
+class PurchaseReturnListResponse(BaseModel):
+    items: list[PurchaseReturnResponse]
+    total: int
+    page: int
+    page_size: int
+
+
+class PurchaseReturnTransitionRequest(BaseModel):
+    action: Literal["confirm", "cancel"]
