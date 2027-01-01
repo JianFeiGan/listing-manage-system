@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
+from datetime import datetime
 from decimal import Decimal
 from typing import Any
 from uuid import UUID
@@ -18,7 +19,9 @@ from lms_product.models import (
     Attribute,
     Category,
     DevelopmentProject,
+    DevelopmentTask,
     ReviewRecord,
+    Sample,
     Sku,
     Spu,
 )
@@ -305,3 +308,133 @@ async def list_review_records(
         )
     ).scalars().all()
     return list(rows)
+
+
+async def create_development_task(
+    session: AsyncSession,
+    *,
+    tenant_id: UUID,
+    project_id: UUID,
+    title: str,
+    assignee_id: UUID | None,
+    due_at: datetime | None,
+) -> DevelopmentTask:
+    # 项目不存在或属于其他租户时返回 404
+    await get_development_project(session, tenant_id=tenant_id, project_id=project_id)
+    task = DevelopmentTask(
+        tenant_id=tenant_id,
+        project_id=project_id,
+        title=title,
+        assignee_id=assignee_id,
+        due_at=due_at,
+    )
+    session.add(task)
+    await session.commit()
+    return task
+
+
+async def list_development_tasks(
+    session: AsyncSession,
+    *,
+    tenant_id: UUID,
+    page: int,
+    page_size: int,
+    project_id: UUID | None = None,
+) -> tuple[list[DevelopmentTask], int]:
+    conditions: list[Any] = [DevelopmentTask.tenant_id == tenant_id]
+    if project_id is not None:
+        conditions.append(DevelopmentTask.project_id == project_id)
+    total = (
+        await session.execute(
+            select(func.count()).select_from(DevelopmentTask).where(*conditions)
+        )
+    ).scalar_one()
+    rows = list(
+        (
+            await session.execute(
+                select(DevelopmentTask)
+                .where(*conditions)
+                .order_by(DevelopmentTask.created_at.desc(), DevelopmentTask.id.desc())
+                .limit(page_size)
+                .offset((page - 1) * page_size)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return rows, int(total)
+
+
+async def update_development_task(
+    session: AsyncSession,
+    *,
+    tenant_id: UUID,
+    task_id: UUID,
+    changes: dict[str, Any],
+) -> DevelopmentTask:
+    task = (
+        await session.execute(
+            select(DevelopmentTask).where(
+                DevelopmentTask.tenant_id == tenant_id, DevelopmentTask.id == task_id
+            )
+        )
+    ).scalar_one_or_none()
+    if task is None:
+        raise NotFoundError("开发任务不存在")
+    for field, value in changes.items():
+        setattr(task, field, value)
+    await session.commit()
+    return task
+
+
+async def create_sample(
+    session: AsyncSession,
+    *,
+    tenant_id: UUID,
+    project_id: UUID,
+    stage: str,
+    result: str | None,
+) -> Sample:
+    # 项目不存在或属于其他租户时返回 404
+    await get_development_project(session, tenant_id=tenant_id, project_id=project_id)
+    sample = Sample(
+        tenant_id=tenant_id, project_id=project_id, stage=stage, result=result
+    )
+    session.add(sample)
+    await session.commit()
+    return sample
+
+
+async def list_samples(
+    session: AsyncSession, *, tenant_id: UUID, project_id: UUID
+) -> list[Sample]:
+    # 项目不存在或属于其他租户时返回 404
+    await get_development_project(session, tenant_id=tenant_id, project_id=project_id)
+    rows = (
+        await session.execute(
+            select(Sample)
+            .where(Sample.tenant_id == tenant_id, Sample.project_id == project_id)
+            .order_by(Sample.created_at.asc(), Sample.id.asc())
+        )
+    ).scalars().all()
+    return list(rows)
+
+
+async def update_sample(
+    session: AsyncSession,
+    *,
+    tenant_id: UUID,
+    sample_id: UUID,
+    changes: dict[str, Any],
+) -> Sample:
+    sample = (
+        await session.execute(
+            select(Sample).where(Sample.tenant_id == tenant_id, Sample.id == sample_id)
+        )
+    ).scalar_one_or_none()
+    if sample is None:
+        raise NotFoundError("样品不存在")
+    for field, value in changes.items():
+        setattr(sample, field, value)
+    await session.commit()
+    return sample

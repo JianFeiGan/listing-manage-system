@@ -12,6 +12,8 @@ ProjectStatus = Literal[
     "draft", "in_progress", "review", "approved", "rejected", "converted", "cancelled"
 ]
 TransitionAction = Literal["start", "submit_review", "approve", "reject", "cancel", "convert"]
+TaskStatus = Literal["todo", "in_progress", "done"]
+SampleStatus = Literal["requested", "sampling", "shipped", "accepted", "rejected"]
 
 
 class CategoryCreate(BaseModel):
@@ -119,3 +121,68 @@ class ReviewRecordResponse(BaseModel):
     decision: str
     comment: str | None
     created_at: datetime
+
+
+class DevelopmentTaskCreate(BaseModel):
+    project_id: UUID
+    title: str = Field(min_length=1, max_length=200)
+    assignee_id: UUID | None = None
+    due_at: datetime | None = None
+
+
+class DevelopmentTaskUpdate(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=200)
+    assignee_id: UUID | None = None
+    status: TaskStatus | None = None
+    due_at: datetime | None = None
+
+    @model_validator(mode="after")
+    def _required_fields_not_null(self) -> DevelopmentTaskUpdate:
+        for field in ("title", "status"):
+            if field in self.model_fields_set and getattr(self, field) is None:
+                raise ValueError(f"{field} 不能为空")
+        return self
+
+
+class DevelopmentTaskResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    project_id: UUID
+    title: str
+    assignee_id: UUID | None
+    status: TaskStatus
+    due_at: datetime | None
+
+
+class DevelopmentTaskListResponse(BaseModel):
+    items: list[DevelopmentTaskResponse]
+    total: int
+    page: int
+    page_size: int
+
+
+class SampleCreate(BaseModel):
+    stage: str = Field(min_length=1, max_length=50)
+    result: str | None = Field(default=None, max_length=500)
+
+
+class SampleUpdate(BaseModel):
+    status: SampleStatus | None = None
+    result: str | None = Field(default=None, max_length=500)
+
+    @model_validator(mode="after")
+    def _status_not_null(self) -> SampleUpdate:
+        if "status" in self.model_fields_set and self.status is None:
+            raise ValueError("status 不能为空")
+        return self
+
+
+class SampleResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    project_id: UUID
+    stage: str
+    status: SampleStatus
+    result: str | None
