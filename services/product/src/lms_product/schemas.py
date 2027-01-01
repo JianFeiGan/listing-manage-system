@@ -197,12 +197,20 @@ class SpuCreate(BaseModel):
     code: str = Field(min_length=1, max_length=100)
     name: str = Field(min_length=1, max_length=200)
     category_id: UUID | None = None
+    i18n: dict[str, Any] = Field(default_factory=dict)
+    cost_price: Decimal | None = Field(default=None, max_digits=18, decimal_places=4)
+    sale_price: Decimal | None = Field(default=None, max_digits=18, decimal_places=4)
+    currency: str = Field(default="CNY", min_length=3, max_length=3)
 
 
 class SpuUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=200)
     category_id: UUID | None = None
     status: SpuStatus | None = None
+    i18n: dict[str, Any] = Field(default_factory=dict)
+    cost_price: Decimal | None = Field(default=None, max_digits=18, decimal_places=4)
+    sale_price: Decimal | None = Field(default=None, max_digits=18, decimal_places=4)
+    currency: str = Field(default="CNY", min_length=3, max_length=3)
 
     @model_validator(mode="after")
     def _required_fields_not_null(self) -> SpuUpdate:
@@ -220,6 +228,10 @@ class SpuResponse(BaseModel):
     name: str
     category_id: UUID | None
     status: SpuStatus
+    i18n: dict[str, Any]
+    cost_price: Decimal | None
+    sale_price: Decimal | None
+    currency: str
 
 
 class SpuListResponse(BaseModel):
@@ -233,12 +245,18 @@ class SkuCreate(BaseModel):
     code: str = Field(min_length=1, max_length=100)
     barcode: str | None = Field(default=None, max_length=100)
     spec: dict[str, Any] = Field(default_factory=dict)
+    cost_price: Decimal | None = Field(default=None, max_digits=18, decimal_places=4)
+    sale_price: Decimal | None = Field(default=None, max_digits=18, decimal_places=4)
+    currency: str | None = Field(default=None, min_length=3, max_length=3)
 
 
 class SkuUpdate(BaseModel):
     barcode: str | None = Field(default=None, max_length=100)
     spec: dict[str, Any] | None = None
     status: str | None = Field(default=None, min_length=1, max_length=32)
+    cost_price: Decimal | None = Field(default=None, max_digits=18, decimal_places=4)
+    sale_price: Decimal | None = Field(default=None, max_digits=18, decimal_places=4)
+    currency: str | None = Field(default=None, min_length=3, max_length=3)
 
     @model_validator(mode="after")
     def _required_fields_not_null(self) -> SkuUpdate:
@@ -257,6 +275,34 @@ class SkuResponse(BaseModel):
     barcode: str | None
     spec: dict[str, Any]
     status: str
+    cost_price: Decimal | None
+    sale_price: Decimal | None
+    currency: str | None
+
+
+class SkuResolveRequest(BaseModel):
+    codes: list[str] | None = None
+    ids: list[UUID] | None = None
+
+    @model_validator(mode="after")
+    def _validate_resolve_scope(self) -> SkuResolveRequest:
+        if not (self.codes or self.ids):
+            raise ValueError("codes 与 ids 至少提供一个非空列表")
+        if len(self.codes or []) > 500 or len(self.ids or []) > 500:
+            raise ValueError("单次最多解析 500 个 SKU")
+        return self
+
+
+class ResolvedSku(BaseModel):
+    id: str
+    code: str
+    status: str
+
+
+class SkuResolveResponse(BaseModel):
+    items: list[ResolvedSku]
+    missing_codes: list[str]
+    missing_ids: list[str]
 
 
 class ProductImageCreate(BaseModel):

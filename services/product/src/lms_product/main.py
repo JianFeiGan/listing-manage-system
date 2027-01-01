@@ -9,7 +9,14 @@ from lms_shared.errors import AppError
 from lms_shared.logging import configure_logging
 from lms_shared.observability import setup_observability
 
-from lms_product.api import categories, development, development_tasks, products, samples
+from lms_product.api import (
+    categories,
+    development,
+    development_tasks,
+    internal,
+    products,
+    samples,
+)
 
 
 @asynccontextmanager
@@ -34,6 +41,8 @@ def create_app() -> FastAPI:
     application.include_router(development_tasks.router)
     application.include_router(samples.router)
     application.include_router(products.router)
+    # 内部接口不带 /api/v1 前缀，由内部令牌 + X-Tenant-Id 认证
+    application.include_router(internal.router)
 
     @application.exception_handler(AppError)
     async def _handle_app_error(request: Request, exc: AppError) -> JSONResponse:

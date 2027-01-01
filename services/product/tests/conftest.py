@@ -27,11 +27,15 @@ PRODUCT_DIR = Path(__file__).resolve().parents[1]
 APP_DB_USER = "app_user"
 APP_DB_PASSWORD = "product_app_password"
 
+# 内部接口令牌（仅测试夹具默认值；生产由部署环境注入）
+os.environ.setdefault("INTERNAL_API_TOKEN", "test-internal-token")
+
 # 清理时按依赖逆序排列的全部 product 业务表
 PRODUCT_TABLES_SQL = (
-    "product.channel_mapping, product.product_image, product.sku, product.spu, "
-    "product.attribute, product.category, product.review_record, product.sample, "
-    "product.development_task, product.development_project"
+    "product.spu_import_record, product.channel_mapping, product.product_image, "
+    "product.sku, product.spu, product.attribute, product.category, "
+    "product.review_record, product.sample, product.development_task, "
+    "product.development_project"
 )
 
 

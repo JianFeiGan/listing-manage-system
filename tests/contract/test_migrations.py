@@ -121,7 +121,7 @@ async def _assert_version_tables(admin_url: str) -> None:
                 "alembic_version_identity": "0003_supply_permissions",
                 "alembic_version_worker": "0001_worker_init",
                 "alembic_version_plugin_runner": "0001_plugin_init",
-                "alembic_version_product": "0001_product_init",
+                "alembic_version_product": "0002_product_m1_fields",
                 "alembic_version_platform": "0001_platform_init",
             }
             assert set(version_tables) <= set(tables)

@@ -233,6 +233,14 @@ class Spu(Base):
     status: Mapped[str] = mapped_column(
         String(32), default="draft", server_default=text("'draft'")
     )
+    i18n: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, default=dict, server_default=text("'{}'::jsonb")
+    )
+    cost_price: Mapped[Decimal | None] = mapped_column(Numeric(18, 4), nullable=True)
+    sale_price: Mapped[Decimal | None] = mapped_column(Numeric(18, 4), nullable=True)
+    currency: Mapped[str] = mapped_column(
+        String(3), default="CNY", server_default=text("'CNY'")
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
@@ -270,6 +278,9 @@ class Sku(Base):
     status: Mapped[str] = mapped_column(
         String(32), default="draft", server_default=text("'draft'")
     )
+    cost_price: Mapped[Decimal | None] = mapped_column(Numeric(18, 4), nullable=True)
+    sale_price: Mapped[Decimal | None] = mapped_column(Numeric(18, 4), nullable=True)
+    currency: Mapped[str | None] = mapped_column(String(3), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
@@ -338,4 +349,32 @@ class ChannelMapping(Base):
     )
     updated_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True, onupdate=_utcnow
+    )
+
+
+class SpuImportRecord(Base):
+    """SPU 批量导入记录（幂等键与逐行结果）。"""
+
+    __tablename__ = "spu_import_record"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "id", name="uq_spu_import_record_tenant_id_id"),
+        UniqueConstraint(
+            "tenant_id", "import_key", name="uq_spu_import_record_tenant_key"
+        ),
+        {"schema": SCHEMA},
+    )
+
+    id: Mapped[UUID] = mapped_column(
+        Uuid, primary_key=True, default=uuid4, server_default=text("gen_random_uuid()")
+    )
+    tenant_id: Mapped[UUID] = mapped_column(Uuid)
+    import_key: Mapped[str] = mapped_column(String(128))
+    total: Mapped[int] = mapped_column(Integer)
+    succeeded: Mapped[int] = mapped_column(Integer)
+    failed: Mapped[int] = mapped_column(Integer)
+    failures: Mapped[list[Any]] = mapped_column(
+        JSONB, default=list, server_default=text("'[]'::jsonb")
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
     )
