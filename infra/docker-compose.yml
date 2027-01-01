@@ -1,6 +1,6 @@
 # 本地开发/调试部署脚手架，严禁直接用于生产。
 # 启动前准备 infra/.env（compose 文件同目录；根 .gitignore 的 .env 规则同样忽略它，禁止提交仓库），至少定义：
-#   POSTGRES_PASSWORD、RABBITMQ_PASSWORD、JWT_SECRET。
+#   POSTGRES_PASSWORD、RABBITMQ_PASSWORD、JWT_SECRET、CREDENTIAL_ENCRYPTION_KEY。
 # 有效调用（在仓库根目录执行）：docker compose -f infra/docker-compose.yml config
 #   —— Compose v2 默认只读取 compose 文件所在目录的 infra/.env，不会自动读取仓库根目录的 .env；
 #   若 .env 放在仓库根目录，需显式指定：docker compose --env-file .env -f infra/docker-compose.yml config。
@@ -10,7 +10,7 @@
 # 上述必填变量未设置时 docker compose 会直接报错退出（:? 必填语法，不存在静默默认值）。
 # 数据库/缓存/MQ 端口仅绑定 127.0.0.1，不对外暴露；nginx 是唯一对外入口（80）。
 # 迁移使用 admin（POSTGRES_USER）执行：首次启动后在仓库根目录运行 bash infra/migrate.sh
-#   （依次升级 shared / identity / worker / plugin-runner，并打印创建平台管理员命令）。
+#   （依次升级 shared / identity / worker / plugin-runner / product / platform，并打印创建平台管理员命令）。
 # app 服务运行连接使用受限角色 app_user（enforce_rls_role 默认校验）。
 # app_user 由 postgres 数据卷首次初始化时挂载执行的 ./postgres/init.sql 创建。
 services:
@@ -90,10 +90,16 @@ services:
       IDENTITY_URL: http://identity:8000
       RATE_LIMIT_PER_MINUTE: "100"
       REDIS_URL: redis://redis:6379/0
+      PRODUCT_URL: http://product:8000
+      PLATFORM_URL: http://platform:8000
     depends_on:
       redis:
         condition: service_healthy
       identity:
+        condition: service_started
+      product:
+        condition: service_started
+      platform:
         condition: service_started
     restart: unless-stopped
 
@@ -124,6 +130,47 @@ services:
       RABBITMQ_URL: amqp://${RABBITMQ_USER:-lms}:${RABBITMQ_PASSWORD:?set RABBITMQ_PASSWORD}@rabbitmq:5672/
       JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in .env or environment}
       JWT_ALGORITHM: HS256
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    restart: unless-stopped
+
+  product:
+    build:
+      context: ..
+      dockerfile: services/product/Dockerfile
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${APP_DB_USER:-app_user}:${APP_DB_PASSWORD:-app_user_dev}@postgres:5432/${POSTGRES_DB:-lms}
+      REDIS_URL: redis://redis:6379/0
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-lms}:${RABBITMQ_PASSWORD:?set RABBITMQ_PASSWORD}@rabbitmq:5672/
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in .env or environment}
+      JWT_ALGORITHM: HS256
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    restart: unless-stopped
+
+  platform:
+    build:
+      context: ..
+      dockerfile: services/platform/Dockerfile
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${APP_DB_USER:-app_user}:${APP_DB_PASSWORD:-app_user_dev}@postgres:5432/${POSTGRES_DB:-lms}
+      REDIS_URL: redis://redis:6379/0
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-lms}:${RABBITMQ_PASSWORD:?set RABBITMQ_PASSWORD}@rabbitmq:5672/
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in .env or environment}
+      JWT_ALGORITHM: HS256
+      CREDENTIAL_ENCRYPTION_KEY: ${CREDENTIAL_ENCRYPTION_KEY:?set CREDENTIAL_ENCRYPTION_KEY in .env or environment}
+      OAUTH_REDIRECT_URI: http://localhost/api/v1/oauth/callback
+      TOKEN_REFRESH_SKEW_SECONDS: "300"
     depends_on:
       postgres:
         condition: service_healthy

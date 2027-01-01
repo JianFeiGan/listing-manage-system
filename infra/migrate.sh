@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# 以 admin 角色（POSTGRES_USER）执行全部数据库迁移：shared / identity / worker / plugin-runner。
+# 以 admin 角色（POSTGRES_USER）执行全部数据库迁移：shared / identity / worker / plugin-runner / product / platform。
 # 用法（仓库根目录）：POSTGRES_PASSWORD=... bash infra/migrate.sh
-# 注意：docker compose 解析 compose 文件时仍需 RABBITMQ_PASSWORD、JWT_SECRET（可放在 infra/.env）。
+# 注意：docker compose 解析 compose 文件时仍需 RABBITMQ_PASSWORD、JWT_SECRET、CREDENTIAL_ENCRYPTION_KEY（可放在 infra/.env）。
 set -euo pipefail
 
 POSTGRES_USER="${POSTGRES_USER:-postgres}"
@@ -19,7 +19,9 @@ docker compose -f infra/docker-compose.yml run --rm --no-deps \
   sh -c "cd /app/packages/shared && alembic upgrade head \
     && cd /app/services/identity && alembic upgrade head \
     && cd /app/services/worker && alembic upgrade head \
-    && cd /app/services/plugin-runner && alembic upgrade head"
+    && cd /app/services/plugin-runner && alembic upgrade head \
+    && cd /app/services/product && alembic upgrade head \
+    && cd /app/services/platform && alembic upgrade head"
 
 # 创建平台管理员（CLI 必填参数：--email / --password / --name）
 cat <<'EOF'

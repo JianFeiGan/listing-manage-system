@@ -11,7 +11,7 @@ def test_compose_has_core_dependencies() -> None:
 
 
 def test_every_service_has_dockerfile() -> None:
-    for svc in ("identity", "gateway", "worker", "plugin-runner"):
+    for svc in ("identity", "gateway", "worker", "plugin-runner", "product", "platform"):
         assert (ROOT / "services" / svc / "Dockerfile").exists()
 
 
@@ -57,7 +57,7 @@ def test_worker_dockerfile_runs_module_not_uvicorn() -> None:
 
 
 def test_dockerfiles_base_image_uv_sync_and_no_secrets() -> None:
-    for svc in ("identity", "gateway", "worker", "plugin-runner"):
+    for svc in ("identity", "gateway", "worker", "plugin-runner", "product", "platform"):
         text = (ROOT / "services" / svc / "Dockerfile").read_text(encoding="utf-8")
         assert "python:3.12-slim" in text
         assert "uv sync --frozen --no-dev" in text
@@ -117,3 +117,27 @@ def test_compose_header_documents_infra_env_location_and_app_user_note() -> None
     # APP_DB_PASSWORD 与 init.sql 硬编码口令需同步修改
     assert "APP_DB_PASSWORD" in header
     assert "init.sql" in header
+
+
+def test_compose_has_product_and_platform_services() -> None:
+    compose = (ROOT / "infra" / "docker-compose.yml").read_text(encoding="utf-8")
+    for name in ("product", "platform"):
+        block = _compose_service_block(compose, name)
+        assert f"dockerfile: services/{name}/Dockerfile" in block
+        assert "DATABASE_URL" in block
+        assert "JWT_SECRET:?" in block
+        assert not re.search(r"(?m)^\s+ports\s*:", block)
+    assert "CREDENTIAL_ENCRYPTION_KEY:?" in _compose_service_block(compose, "platform")
+
+
+def test_gateway_knows_product_and_platform_upstreams() -> None:
+    compose = (ROOT / "infra" / "docker-compose.yml").read_text(encoding="utf-8")
+    block = _compose_service_block(compose, "gateway")
+    assert "PRODUCT_URL: http://product:8000" in block
+    assert "PLATFORM_URL: http://platform:8000" in block
+
+
+def test_migrate_script_upgrades_product_and_platform() -> None:
+    text = (ROOT / "infra" / "migrate.sh").read_text(encoding="utf-8")
+    assert "cd /app/services/product && alembic upgrade head" in text
+    assert "cd /app/services/platform && alembic upgrade head" in text

@@ -15,12 +15,14 @@ ROOT = Path(__file__).resolve().parents[2]
 APP_DB_USER = "app_user"
 APP_DB_PASSWORD = "password"
 
-# 同一共享库依次执行 shared / identity / worker / plugin-runner 迁移
+# 同一共享库依次执行 shared / identity / worker / plugin-runner / product / platform 迁移
 MIGRATION_INIS = (
     "packages/shared/alembic.ini",
     "services/identity/alembic.ini",
     "services/worker/alembic.ini",
     "services/plugin-runner/alembic.ini",
+    "services/product/alembic.ini",
+    "services/platform/alembic.ini",
 )
 
 
@@ -64,6 +66,22 @@ async def _assert_app_user_grants(admin_url: str) -> None:
                 "shared.outbox SELECT": (
                     "SELECT has_table_privilege('app_user', 'shared.outbox', 'SELECT')"
                 ),
+                "product schema": "SELECT has_schema_privilege('app_user', 'product', 'USAGE')",
+                "platform schema": (
+                    "SELECT has_schema_privilege('app_user', 'platform', 'USAGE')"
+                ),
+                "product.spu SELECT": (
+                    "SELECT has_table_privilege('app_user', 'product.spu', 'SELECT')"
+                ),
+                "product.spu INSERT": (
+                    "SELECT has_table_privilege('app_user', 'product.spu', 'INSERT')"
+                ),
+                "platform.shop SELECT": (
+                    "SELECT has_table_privilege('app_user', 'platform.shop', 'SELECT')"
+                ),
+                "platform.shop INSERT": (
+                    "SELECT has_table_privilege('app_user', 'platform.shop', 'INSERT')"
+                ),
             }
             for label, sql in checks.items():
                 assert (await conn.execute(text(sql))).scalar_one() is True, label
@@ -74,6 +92,8 @@ async def _assert_app_user_grants(admin_url: str) -> None:
                 "worker.processed_event",
                 "plugin.tenant_plugin",
                 "shared.outbox",
+                "product.spu",
+                "platform.shop",
             ):
                 count = (
                     await conn.execute(text(f"SELECT count(*) FROM {table}"))
@@ -84,7 +104,7 @@ async def _assert_app_user_grants(admin_url: str) -> None:
 
 
 async def _assert_version_tables(admin_url: str) -> None:
-    """四个服务各自独立的 alembic 版本表都存在且各有一条 head 记录。"""
+    """六个服务各自独立的 alembic 版本表都存在且各有一条 head 记录。"""
     engine = create_async_engine(admin_url, poolclass=NullPool)
     try:
         async with engine.connect() as conn:
@@ -101,6 +121,8 @@ async def _assert_version_tables(admin_url: str) -> None:
                 "alembic_version_identity": "0002_m1_permissions",
                 "alembic_version_worker": "0001_worker_init",
                 "alembic_version_plugin_runner": "0001_plugin_init",
+                "alembic_version_product": "0001_product_init",
+                "alembic_version_platform": "0001_platform_init",
             }
             assert set(version_tables) <= set(tables)
             for table, revision in version_tables.items():
@@ -115,7 +137,7 @@ async def _assert_version_tables(admin_url: str) -> None:
 def test_all_services_migrate_on_one_database_with_app_user_grants(
     monkeypatch,
 ) -> None:
-    """复现 C1：同一共享库连续执行四个迁移必须成功，且 app_user 有 DML 权限。"""
+    """复现 C1：同一共享库连续执行六个迁移必须成功，且 app_user 有 DML 权限。"""
     with PostgresContainer("postgres:16-alpine") as pg:
         admin_url = pg.get_connection_url().replace(
             "postgresql+psycopg2", "postgresql+asyncpg"
