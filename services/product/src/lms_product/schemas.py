@@ -238,12 +238,13 @@ class SkuCreate(BaseModel):
 class SkuUpdate(BaseModel):
     barcode: str | None = Field(default=None, max_length=100)
     spec: dict[str, Any] | None = None
-    status: str | None = Field(default=None, max_length=32)
+    status: str | None = Field(default=None, min_length=1, max_length=32)
 
     @model_validator(mode="after")
     def _required_fields_not_null(self) -> SkuUpdate:
-        if "spec" in self.model_fields_set and self.spec is None:
-            raise ValueError("spec 不能为空")
+        for field in ("spec", "status"):
+            if field in self.model_fields_set and getattr(self, field) is None:
+                raise ValueError(f"{field} 不能为空")
         return self
 
 

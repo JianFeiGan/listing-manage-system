@@ -102,6 +102,26 @@ async def test_sku_create_patch_and_duplicate_409(
     ).status_code == 404
 
 
+async def test_sku_update_status_rejects_null_empty_and_too_long(
+    client: AsyncClient, make_auth: AuthFactory
+) -> None:
+    h = make_auth(uuid4())
+    spu = (
+        await client.post(
+            "/api/v1/spus", json={"code": "SPU-V", "name": "V"}, headers=h
+        )
+    ).json()
+    sku = (
+        await client.post(f"/api/v1/spus/{spu['id']}/skus", json={"code": "SKU-V"}, headers=h)
+    ).json()
+    for payload in ({"status": None}, {"status": ""}, {"status": "x" * 33}):
+        r = await client.patch(f"/api/v1/skus/{sku['id']}", json=payload, headers=h)
+        assert r.status_code == 422, payload
+        listing = (await client.get(f"/api/v1/spus/{spu['id']}/skus", headers=h)).json()
+        current = next(item for item in listing if item["id"] == sku["id"])
+        assert current["status"] == "draft"
+
+
 async def test_images_sorted_listing(client: AsyncClient, make_auth: AuthFactory) -> None:
     h = make_auth(uuid4())
     spu = (
