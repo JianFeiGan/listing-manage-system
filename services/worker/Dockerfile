@@ -1,5 +1,5 @@
 # worker 服务镜像（构建上下文为仓库根目录）
-FROM python:3.12-slim
+FROM python:3.15-slim
 
 COPY --from=ghcr.io/astral-sh/uv:0.5.11 /uv /uvx /bin/
 
