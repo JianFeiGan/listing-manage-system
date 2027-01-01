@@ -2,10 +2,13 @@ from __future__ import annotations
 
 from datetime import datetime
 from decimal import Decimal
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+SPU_STATUSES = ("draft", "on_sale", "off_sale", "archived")
+PLATFORMS = ("amazon", "ebay", "tiktok_shop", "temu")
 
 AttributeType = Literal["text", "number", "select", "bool"]
 ProjectStatus = Literal[
@@ -14,6 +17,8 @@ ProjectStatus = Literal[
 TransitionAction = Literal["start", "submit_review", "approve", "reject", "cancel", "convert"]
 TaskStatus = Literal["todo", "in_progress", "done"]
 SampleStatus = Literal["requested", "sampling", "shipped", "accepted", "rejected"]
+SpuStatus = Literal["draft", "on_sale", "off_sale", "archived"]
+PlatformCode = Literal["amazon", "ebay", "tiktok_shop", "temu"]
 
 
 class CategoryCreate(BaseModel):
@@ -186,3 +191,103 @@ class SampleResponse(BaseModel):
     stage: str
     status: SampleStatus
     result: str | None
+
+
+class SpuCreate(BaseModel):
+    code: str = Field(min_length=1, max_length=100)
+    name: str = Field(min_length=1, max_length=200)
+    category_id: UUID | None = None
+
+
+class SpuUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=200)
+    category_id: UUID | None = None
+    status: SpuStatus | None = None
+
+    @model_validator(mode="after")
+    def _required_fields_not_null(self) -> SpuUpdate:
+        for field in ("name", "status"):
+            if field in self.model_fields_set and getattr(self, field) is None:
+                raise ValueError(f"{field} 不能为空")
+        return self
+
+
+class SpuResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    code: str
+    name: str
+    category_id: UUID | None
+    status: SpuStatus
+
+
+class SpuListResponse(BaseModel):
+    items: list[SpuResponse]
+    total: int
+    page: int
+    page_size: int
+
+
+class SkuCreate(BaseModel):
+    code: str = Field(min_length=1, max_length=100)
+    barcode: str | None = Field(default=None, max_length=100)
+    spec: dict[str, Any] = Field(default_factory=dict)
+
+
+class SkuUpdate(BaseModel):
+    barcode: str | None = Field(default=None, max_length=100)
+    spec: dict[str, Any] | None = None
+    status: str | None = Field(default=None, max_length=32)
+
+    @model_validator(mode="after")
+    def _required_fields_not_null(self) -> SkuUpdate:
+        if "spec" in self.model_fields_set and self.spec is None:
+            raise ValueError("spec 不能为空")
+        return self
+
+
+class SkuResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    spu_id: UUID
+    code: str
+    barcode: str | None
+    spec: dict[str, Any]
+    status: str
+
+
+class ProductImageCreate(BaseModel):
+    url: str = Field(min_length=1, max_length=1000)
+    kind: str = Field(default="main", min_length=1, max_length=32)
+    sort: int = 0
+
+
+class ProductImageResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    spu_id: UUID
+    url: str
+    kind: str
+    sort: int
+
+
+class ChannelMappingCreate(BaseModel):
+    spu_id: UUID
+    platform: PlatformCode
+    channel_fields: dict[str, Any]
+
+
+class ChannelMappingUpdate(BaseModel):
+    channel_fields: dict[str, Any]
+
+
+class ChannelMappingResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    spu_id: UUID
+    platform: PlatformCode
+    channel_fields: dict[str, Any]

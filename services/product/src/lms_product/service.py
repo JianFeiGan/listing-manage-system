@@ -10,7 +10,7 @@ from fastapi import Request
 from lms_shared.config import BaseServiceSettings
 from lms_shared.db import create_engine, create_session_factory
 from lms_shared.errors import ConflictError, NotFoundError
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from starlette.datastructures import State
@@ -18,8 +18,10 @@ from starlette.datastructures import State
 from lms_product.models import (
     Attribute,
     Category,
+    ChannelMapping,
     DevelopmentProject,
     DevelopmentTask,
+    ProductImage,
     ReviewRecord,
     Sample,
     Sku,
@@ -438,3 +440,235 @@ async def update_sample(
         setattr(sample, field, value)
     await session.commit()
     return sample
+
+
+async def get_spu(session: AsyncSession, *, tenant_id: UUID, spu_id: UUID) -> Spu:
+    spu = (
+        await session.execute(
+            select(Spu).where(Spu.tenant_id == tenant_id, Spu.id == spu_id)
+        )
+    ).scalar_one_or_none()
+    if spu is None:
+        raise NotFoundError("SPU 不存在")
+    return spu
+
+
+async def create_spu(
+    session: AsyncSession,
+    *,
+    tenant_id: UUID,
+    code: str,
+    name: str,
+    category_id: UUID | None,
+) -> Spu:
+    if category_id is not None:
+        await _ensure_category_exists(session, tenant_id=tenant_id, category_id=category_id)
+    spu = Spu(tenant_id=tenant_id, code=code, name=name, category_id=category_id)
+    session.add(spu)
+    try:
+        await session.commit()
+    except IntegrityError as exc:
+        await session.rollback()
+        raise ConflictError("SPU code 已存在") from exc
+    return spu
+
+
+async def list_spus(
+    session: AsyncSession,
+    *,
+    tenant_id: UUID,
+    page: int,
+    page_size: int,
+    keyword: str | None = None,
+    status: str | None = None,
+) -> tuple[list[Spu], int]:
+    conditions: list[Any] = [Spu.tenant_id == tenant_id]
+    if keyword:
+        conditions.append(
+            or_(Spu.code.ilike(f"%{keyword}%"), Spu.name.ilike(f"%{keyword}%"))
+        )
+    if status:
+        conditions.append(Spu.status == status)
+    total = (
+        await session.execute(select(func.count()).select_from(Spu).where(*conditions))
+    ).scalar_one()
+    rows = list(
+        (
+            await session.execute(
+                select(Spu)
+                .where(*conditions)
+                .order_by(Spu.created_at.desc(), Spu.id.desc())
+                .limit(page_size)
+                .offset((page - 1) * page_size)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return rows, int(total)
+
+
+async def update_spu(
+    session: AsyncSession,
+    *,
+    tenant_id: UUID,
+    spu_id: UUID,
+    changes: dict[str, Any],
+) -> Spu:
+    spu = await get_spu(session, tenant_id=tenant_id, spu_id=spu_id)
+    category_id = changes.get("category_id")
+    if category_id is not None:
+        await _ensure_category_exists(session, tenant_id=tenant_id, category_id=category_id)
+    for field, value in changes.items():
+        setattr(spu, field, value)
+    await session.commit()
+    return spu
+
+
+async def create_sku(
+    session: AsyncSession,
+    *,
+    tenant_id: UUID,
+    spu_id: UUID,
+    code: str,
+    barcode: str | None,
+    spec: dict[str, Any],
+) -> Sku:
+    await get_spu(session, tenant_id=tenant_id, spu_id=spu_id)
+    sku = Sku(
+        tenant_id=tenant_id, spu_id=spu_id, code=code, barcode=barcode, spec=spec
+    )
+    session.add(sku)
+    try:
+        await session.commit()
+    except IntegrityError as exc:
+        await session.rollback()
+        raise ConflictError("SKU code 已存在") from exc
+    return sku
+
+
+async def list_skus(session: AsyncSession, *, tenant_id: UUID, spu_id: UUID) -> list[Sku]:
+    await get_spu(session, tenant_id=tenant_id, spu_id=spu_id)
+    rows = (
+        await session.execute(
+            select(Sku)
+            .where(Sku.tenant_id == tenant_id, Sku.spu_id == spu_id)
+            .order_by(Sku.created_at.asc(), Sku.id.asc())
+        )
+    ).scalars().all()
+    return list(rows)
+
+
+async def update_sku(
+    session: AsyncSession,
+    *,
+    tenant_id: UUID,
+    sku_id: UUID,
+    changes: dict[str, Any],
+) -> Sku:
+    sku = (
+        await session.execute(
+            select(Sku).where(Sku.tenant_id == tenant_id, Sku.id == sku_id)
+        )
+    ).scalar_one_or_none()
+    if sku is None:
+        raise NotFoundError("SKU 不存在")
+    for field, value in changes.items():
+        setattr(sku, field, value)
+    await session.commit()
+    return sku
+
+
+async def create_product_image(
+    session: AsyncSession,
+    *,
+    tenant_id: UUID,
+    spu_id: UUID,
+    url: str,
+    kind: str,
+    sort: int,
+) -> ProductImage:
+    await get_spu(session, tenant_id=tenant_id, spu_id=spu_id)
+    image = ProductImage(
+        tenant_id=tenant_id, spu_id=spu_id, url=url, kind=kind, sort=sort
+    )
+    session.add(image)
+    await session.commit()
+    return image
+
+
+async def list_product_images(
+    session: AsyncSession, *, tenant_id: UUID, spu_id: UUID
+) -> list[ProductImage]:
+    await get_spu(session, tenant_id=tenant_id, spu_id=spu_id)
+    rows = (
+        await session.execute(
+            select(ProductImage)
+            .where(ProductImage.tenant_id == tenant_id, ProductImage.spu_id == spu_id)
+            .order_by(
+                ProductImage.sort.asc(), ProductImage.created_at.asc(), ProductImage.id.asc()
+            )
+        )
+    ).scalars().all()
+    return list(rows)
+
+
+async def create_channel_mapping(
+    session: AsyncSession,
+    *,
+    tenant_id: UUID,
+    spu_id: UUID,
+    platform: str,
+    channel_fields: dict[str, Any],
+) -> ChannelMapping:
+    await get_spu(session, tenant_id=tenant_id, spu_id=spu_id)
+    mapping = ChannelMapping(
+        tenant_id=tenant_id,
+        spu_id=spu_id,
+        platform=platform,
+        channel_fields=channel_fields,
+    )
+    session.add(mapping)
+    try:
+        await session.commit()
+    except IntegrityError as exc:
+        await session.rollback()
+        raise ConflictError("该平台渠道映射已存在") from exc
+    return mapping
+
+
+async def list_channel_mappings(
+    session: AsyncSession, *, tenant_id: UUID, spu_id: UUID | None = None
+) -> list[ChannelMapping]:
+    conditions: list[Any] = [ChannelMapping.tenant_id == tenant_id]
+    if spu_id is not None:
+        conditions.append(ChannelMapping.spu_id == spu_id)
+    rows = (
+        await session.execute(
+            select(ChannelMapping)
+            .where(*conditions)
+            .order_by(ChannelMapping.created_at.asc(), ChannelMapping.id.asc())
+        )
+    ).scalars().all()
+    return list(rows)
+
+
+async def update_channel_mapping(
+    session: AsyncSession,
+    *,
+    tenant_id: UUID,
+    mapping_id: UUID,
+    channel_fields: dict[str, Any],
+) -> ChannelMapping:
+    mapping = (
+        await session.execute(
+            select(ChannelMapping).where(
+                ChannelMapping.tenant_id == tenant_id, ChannelMapping.id == mapping_id
+            )
+        )
+    ).scalar_one_or_none()
+    if mapping is None:
+        raise NotFoundError("渠道映射不存在")
+    mapping.channel_fields = channel_fields
+    await session.commit()
+    return mapping
