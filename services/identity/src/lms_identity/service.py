@@ -44,6 +44,10 @@ TENANT_ADMIN_PERMISSIONS = (
     "user:manage",
     "role:manage",
     "audit:read",
+    "product:read",
+    "product:write",
+    "platform:read",
+    "platform:write",
 )
 
 

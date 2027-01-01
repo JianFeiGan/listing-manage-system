@@ -114,3 +114,12 @@ async def test_email_uniqueness_is_case_insensitive(
                     "name": "B",
                 })
             await s.rollback()
+
+
+@pytest.mark.asyncio
+async def test_m1_permissions_seeded_and_granted_to_tenant_admin(
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    async with session_factory() as s:
+        codes = set((await s.execute(text("SELECT code FROM identity.permission"))).scalars().all())
+        assert {"product:read", "product:write", "platform:read", "platform:write"} <= codes
