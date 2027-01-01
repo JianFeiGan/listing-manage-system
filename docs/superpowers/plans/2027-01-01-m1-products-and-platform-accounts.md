@@ -646,6 +646,7 @@ async def test_development_project_is_tenant_isolated(client, make_auth) -> None
   - `test_complete_authorization_stores_encrypted_tokens`（直查 DB：enc 列不含明文；响应无 token 字段）
   - `test_complete_authorization_rejects_bad_state`
   - 裁定 M1-16（失败显形，与刷新失败 M1-12 对齐）：`complete_authorization` 捕获 `adapter.exchange_code` 抛出的 `PlatformError` → 抛 `UpstreamError("平台授权码换取 token 失败")`（HTTP 502、`code="UPSTREAM_ERROR"`，`from exc` 保留异常链但不向响应泄露平台原始响应/secret/token；异常发生在首次 `commit()` 前，DB 不写入半成品 `Authorization`）。新增测试 `test_complete_authorization_exchange_failure_returns_502_upstream_error`（先通过 `GET /api/v1/shops/{id}/authorize-url` 拿合法 `state`，respx mock 平台 token 端点返回 400，再 `POST /api/v1/shops/{id}/authorize` → 断言 HTTP 状态 502、响应 JSON `code == "UPSTREAM_ERROR"`、响应文本不含 client_secret；在 `set_tenant` 后查 DB 断言该 shop 无 `status="active"` 的 authorization 记录）。
+  - 裁定 M1-18 衔接：`build_authorize_url` / `complete_authorization` 的 `redirect_uri` 改用 `oauth.py` 的 `_redirect_uri_for(adapter.platform, settings)`（完整规格见 Task 13 裁定 M1-18）。
   - `test_get_valid_access_token_refreshes_when_expiring`（authorization.expires_at = now + 30s，respx mock refresh → 返回新 token 且 DB 更新）
   - `test_get_valid_access_token_returns_cached_token_when_fresh`
   - `test_refresh_failure_marks_authorization_invalid`（respx 400 → 抛 `UpstreamError`（HTTP 502、code `UPSTREAM_ERROR`）；DB status=invalid、last_error 非空）
@@ -745,7 +746,7 @@ async def test_development_project_is_tenant_isolated(client, make_auth) -> None
 - Modify: `infra/docker-compose.yml`
   - 头部注释：必填变量追加 `CREDENTIAL_ENCRYPTION_KEY`；迁移顺序追加 `product / platform`
   - 新增 `product` 服务（`build.context: ..`、`dockerfile: services/product/Dockerfile`；environment：`DATABASE_URL`（同 identity 的 app_user 连接串）、`REDIS_URL: redis://redis:6379/0`、`RABBITMQ_URL`、`JWT_SECRET: ${JWT_SECRET:?...}`、`JWT_ALGORITHM: HS256`；depends_on postgres/redis/rabbitmq healthy；restart: unless-stopped；不发布 ports）
-  - 新增 `platform` 服务（同上 + `CREDENTIAL_ENCRYPTION_KEY: ${CREDENTIAL_ENCRYPTION_KEY:?set CREDENTIAL_ENCRYPTION_KEY in .env or environment}`、`OAUTH_REDIRECT_URI: http://localhost/api/v1/oauth/callback`、`TOKEN_REFRESH_SKEW_SECONDS: "300"`；不发布 ports）
+  - 新增 `platform` 服务（同上 + `CREDENTIAL_ENCRYPTION_KEY: ${CREDENTIAL_ENCRYPTION_KEY:?set CREDENTIAL_ENCRYPTION_KEY in .env or environment}`、`OAUTH_REDIRECT_URI: ${OAUTH_REDIRECT_URI:-http://localhost/api/v1/oauth/callback}`、`EBAY_OAUTH_REDIRECT_URI: ${EBAY_OAUTH_REDIRECT_URI:-}`、`TOKEN_REFRESH_SKEW_SECONDS: "300"`；不发布 ports）
   - `gateway.environment` 追加 `PRODUCT_URL: http://product:8000`、`PLATFORM_URL: http://platform:8000`；`gateway.depends_on` 追加 `product` / `platform`（`condition: service_started`）
 - Modify: `infra/migrate.sh:19-22`（`alembic upgrade head` 链追加 `&& cd /app/services/product && alembic upgrade head && cd /app/services/platform && alembic upgrade head`；注释同步）
 - Modify: `infra/env.example`（"必填" 段追加 `CREDENTIAL_ENCRYPTION_KEY=` 及注释：Fernet key，可用 `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"` 生成）
@@ -785,6 +786,30 @@ async def test_development_project_is_tenant_isolated(client, make_auth) -> None
   - `_assert_app_user_grants` 的 `checks` 追加 `"product schema": "SELECT has_schema_privilege('app_user', 'product', 'USAGE')"`、`"platform schema": "SELECT has_schema_privilege('app_user', 'platform', 'USAGE')"`、`"product.spu SELECT": "SELECT has_table_privilege('app_user', 'product.spu', 'SELECT')"`、`"product.spu INSERT": "SELECT has_table_privilege('app_user', 'product.spu', 'INSERT')"`、`"platform.shop SELECT": "SELECT has_table_privilege('app_user', 'platform.shop', 'SELECT')"`、`"platform.shop INSERT": "SELECT has_table_privilege('app_user', 'platform.shop', 'INSERT')"`；实际查询元组追加 `"product.spu"`、`"platform.shop"`（两表 FORCE RLS，未 `set_tenant` 时 `count(*)` 应为 0，现有 `== 0` 断言直接成立）。
   - `test_all_services_migrate_on_one_database_with_app_user_grants` docstring「四个迁移」改为「六个迁移」；文件顶部 `MIGRATION_INIS` 上方注释同步补全 6 个迁移；`infra/migrate.sh` 第 2 行注释改为 `# 以 admin 角色（POSTGRES_USER）执行全部数据库迁移：shared / identity / worker / plugin-runner / product / platform。`。
   - 不得改动 `tests/contract/test_migrations.py` 文件名，也不得用 `sys.modules.pop` 变通。
+- 裁定 M1-18（多平台共存 redirect_uri 按平台区分，解决 Task 12–14 报告 concern 1；完全向后兼容）：
+  - 背景：`settings.oauth_redirect_uri` 为单值，但 Amazon `exchange_code` 的 `redirect_uri` 是回调 URL（调研 §1.2.4），eBay `authorize_url`/`exchange_code` 的 `redirect_uri` 必须是 RuName（调研 §2.2.3），两者共用一个值时真实环境必有一家失败。
+  - `services/platform/src/lms_platform/settings.py`：`PlatformSettings` 新增 `ebay_oauth_redirect_uri: str | None = None`（环境变量 `EBAY_OAUTH_REDIRECT_URI`）；`oauth_redirect_uri` 字段与默认值保持不变。
+  - `services/platform/src/lms_platform/oauth.py`：新增内部函数
+    ```python
+    def _redirect_uri_for(platform: str, settings: PlatformSettings) -> str:
+        """eBay 优先使用 EBAY_OAUTH_REDIRECT_URI（RuName），未设/空串回退 OAUTH_REDIRECT_URI。"""
+        if platform == "ebay":
+            return settings.ebay_oauth_redirect_uri or settings.oauth_redirect_uri
+        return settings.oauth_redirect_uri
+    ```
+    `build_authorize_url` 调 `adapter.authorize_url` 与 `complete_authorization` 调 `adapter.exchange_code` 处的 `redirect_uri=settings.oauth_redirect_uri` 均改为 `redirect_uri=_redirect_uri_for(adapter.platform, settings)`（`_settings()` 每次新建实例，读最新 env）。
+  - `infra/docker-compose.yml`：`platform` 服务 `OAUTH_REDIRECT_URI` 改为 `${OAUTH_REDIRECT_URI:-http://localhost/api/v1/oauth/callback}`，下一行追加 `EBAY_OAUTH_REDIRECT_URI: ${EBAY_OAUTH_REDIRECT_URI:-}`。
+  - `infra/env.example`：文末追加注释掉的选填示例（不要加入「必填」段）：
+    ```
+    # 可选：OAuth 回调 URL（默认 http://localhost/api/v1/oauth/callback，Amazon/Temu 使用）
+    # OAUTH_REDIRECT_URI=http://localhost/api/v1/oauth/callback
+    # 可选：eBay 专用 RuName（设置后 eBay 授权/换 token 使用它，未设则回退 OAUTH_REDIRECT_URI）
+    # EBAY_OAUTH_REDIRECT_URI=
+    ```
+  - 测试（写入 `services/platform/tests/test_oauth.py`，复用现有 `_setup_shop(client, make_auth, tid, platform=..., client_id=...)` 返回 `(shop, headers)`；沿用 `_oauth_module()` 延迟导入模式，不要在模块顶层 import ORM 模型）：
+    - `test_ebay_authorize_and_exchange_use_ebay_ru_name_override`：`monkeypatch.setenv('OAUTH_REDIRECT_URI', 'https://app.example.com/api/v1/oauth/callback')`、`monkeypatch.setenv('EBAY_OAUTH_REDIRECT_URI', 'RuName-Override-123')`；建 eBay 店铺后 `GET /api/v1/shops/{id}/authorize-url` → 解析返回 `authorize_url` query 断言 `redirect_uri == ['RuName-Override-123']`；respx mock `POST https://api.ebay.com/identity/v1/oauth2/token` 返回 `200` JSON `{'access_token': 'eb-at-1', 'refresh_token': 'eb-rt-1', 'expires_in': 7200, 'token_type': 'Bearer'}`，`POST /api/v1/shops/{id}/authorize` body `{'code': 'c1', 'state': state}` → 200，断言 token 请求 form `redirect_uri == 'RuName-Override-123'`。
+    - `test_amazon_exchange_ignores_ebay_ru_name_override`：同样设置上述两个 env；建 amazon 店铺拿 `state` 后 respx mock `POST https://api.amazon.com/auth/o2/token` 返回 200 JSON `{'access_token': 'amz-at-1', 'refresh_token': 'amz-rt-1', 'expires_in': 3600, 'token_type': 'bearer'}`，`POST /api/v1/shops/{id}/authorize` → 200，断言请求 form `redirect_uri == 'https://app.example.com/api/v1/oauth/callback'`（不受 eBay RuName 影响）。
+    - `test_ebay_redirect_uri_falls_back_to_oauth_redirect_uri_when_unset`：`monkeypatch.delenv('EBAY_OAUTH_REDIRECT_URI', raising=False)`，`monkeypatch.setenv('OAUTH_REDIRECT_URI', 'https://app.example.com/fallback-cb')`；eBay `authorize-url` 返回 query `redirect_uri == ['https://app.example.com/fallback-cb']`。
 - [ ] **Step 1: 写失败测试**（上述 `tests/contract/test_deploy.py` 与 `tests/contract/test_migrations.py` 改动）。
 - [ ] **Step 2: 运行确认失败**：`uv run pytest tests/contract/test_deploy.py -q --no-cov` → Expected: FAIL（缺 Dockerfile / 服务块 / 迁移行 / 元组内文件不存在）；另运行 `uv run pytest tests/contract/test_migrations.py -q --no-cov` 确认 6 个迁移在同一共享库依次执行且授权断言通过（Task 3/8 迁移已存在，此测试为契约补齐）。
 - [ ] **Step 3: 实现** Dockerfile、compose、migrate.sh、env.example。
@@ -802,7 +827,7 @@ async def test_development_project_is_tenant_isolated(client, make_auth) -> None
 - Modify: `docs/superpowers/specs/2026-12-31-listing-manage-system-design.md`（变更记录追加一行 M1 交付记录）
 - Create/确认：`docs/project/reviews/2027-01-01-platform-api-research.md`（调研 worker 产出，若存在则一并 `git add`）
 - Create: `tests/contract/test_m1_docs.py`
-- 裁定补充（写入 README 或部署说明与已知限制）：eBay 的 `OAUTH_REDIRECT_URI` 在 eBay 环境必须设为 Developer 后台注册的 RuName；Amazon OAuth 回调携带 `selling_partner_id` 与 `spapi_oauth_code`（`spapi_oauth_code` 5 分钟有效）；已知限制如实列出：TikTok `service_id` 与 `app_key` 值是否恒等未核实、TikTok HMAC-SHA256 摘要 hex 编码调研未逐字摘录、Temu 无 refresh token 需重新授权（M1-10）、M1 不做跨租户后台定时刷新（M1-2）。
+- 裁定补充（写入 README 或部署说明与已知限制，eBay 配置按裁定 M1-18 表述）：eBay 的 RuName 通过 `EBAY_OAUTH_REDIRECT_URI` 单独配置（未设置时回退 `OAUTH_REDIRECT_URI`，多平台同时部署时 Amazon/Temu 的 `OAUTH_REDIRECT_URI` 保持回调 URL 不受影响）；将 README.md / README.en.md 原「`OAUTH_REDIRECT_URI` 在 eBay 环境必须设为 RuName」那条 bullet 替换为上述 `EBAY_OAUTH_REDIRECT_URI` + 回退说明；Amazon OAuth 回调携带 `selling_partner_id` 与 `spapi_oauth_code`（`spapi_oauth_code` 5 分钟有效）；已知限制如实列出：TikTok `service_id` 与 `app_key` 值是否恒等未核实、TikTok HMAC-SHA256 摘要 hex 编码调研未逐字摘录、Temu 无 refresh token 需重新授权（M1-10）、M1 不做跨租户后台定时刷新（M1-2）。
 
 **Interfaces:**
 - `tests/contract/test_m1_docs.py` 断言文档状态与交付一致（纯文本检查，不引第三方库）：
