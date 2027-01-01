@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import csv
+import io
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Response
 from lms_shared.auth import CurrentUser, require_permission
 from lms_shared.db import set_tenant
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -19,6 +21,9 @@ from lms_product.schemas import (
     SkuResponse,
     SkuUpdate,
     SpuCreate,
+    SpuImportFailure,
+    SpuImportRequest,
+    SpuImportResponse,
     SpuListResponse,
     SpuResponse,
     SpuUpdate,
@@ -40,6 +45,10 @@ async def create_spu(
         code=body.code,
         name=body.name,
         category_id=body.category_id,
+        i18n=body.i18n,
+        cost_price=body.cost_price,
+        sale_price=body.sale_price,
+        currency=body.currency,
     )
     return SpuResponse.model_validate(spu)
 
@@ -67,6 +76,74 @@ async def list_spus(
         total=total,
         page=page,
         page_size=page_size,
+    )
+
+
+@router.post("/spus/import", response_model=SpuImportResponse)
+async def import_spus(
+    body: SpuImportRequest,
+    session: Annotated[AsyncSession, Depends(service.get_session)],
+    current: Annotated[CurrentUser, Depends(require_permission("product:write"))],
+) -> SpuImportResponse:
+    await set_tenant(session, current.tenant_id)
+    record = await service.import_spus(
+        session,
+        tenant_id=current.tenant_id,
+        import_key=body.import_key,
+        items=body.items,
+    )
+    return SpuImportResponse(
+        import_id=record.id,
+        import_key=record.import_key,
+        total=record.total,
+        succeeded=record.succeeded,
+        failed=record.failed,
+        failures=[SpuImportFailure.model_validate(item) for item in record.failures],
+    )
+
+
+@router.get("/spus/export")
+async def export_spus(
+    session: Annotated[AsyncSession, Depends(service.get_session)],
+    current: Annotated[CurrentUser, Depends(require_permission("product:read"))],
+    keyword: Annotated[str | None, Query()] = None,
+    status: Annotated[str | None, Query()] = None,
+) -> Response:
+    await set_tenant(session, current.tenant_id)
+    rows = await service.export_spus(
+        session, tenant_id=current.tenant_id, keyword=keyword, status=status
+    )
+    buffer = io.StringIO()
+    writer = csv.writer(buffer)
+    writer.writerow(
+        [
+            "id",
+            "code",
+            "name",
+            "category_id",
+            "status",
+            "currency",
+            "cost_price",
+            "sale_price",
+        ]
+    )
+    for spu in rows:
+        writer.writerow(
+            [
+                str(spu.id),
+                spu.code,
+                spu.name,
+                str(spu.category_id) if spu.category_id is not None else "",
+                spu.status,
+                spu.currency,
+                "" if spu.cost_price is None else str(spu.cost_price),
+                "" if spu.sale_price is None else str(spu.sale_price),
+            ]
+        )
+    return Response(
+        content=buffer.getvalue(),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": "attachment; filename=spus.csv"},
     )
 
 
@@ -113,6 +190,9 @@ async def create_sku(
         code=body.code,
         barcode=body.barcode,
         spec=body.spec,
+        cost_price=body.cost_price,
+        sale_price=body.sale_price,
+        currency=body.currency,
     )
     return SkuResponse.model_validate(sku)
 

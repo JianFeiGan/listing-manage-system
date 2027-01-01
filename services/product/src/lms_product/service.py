@@ -26,7 +26,9 @@ from lms_product.models import (
     Sample,
     Sku,
     Spu,
+    SpuImportRecord,
 )
+from lms_product.schemas import SpuImportItem
 
 
 class CategoryPathTooLongError(AppError):
@@ -470,10 +472,23 @@ async def create_spu(
     code: str,
     name: str,
     category_id: UUID | None,
+    i18n: dict[str, Any] | None = None,
+    cost_price: Decimal | None = None,
+    sale_price: Decimal | None = None,
+    currency: str = "CNY",
 ) -> Spu:
     if category_id is not None:
         await _ensure_category_exists(session, tenant_id=tenant_id, category_id=category_id)
-    spu = Spu(tenant_id=tenant_id, code=code, name=name, category_id=category_id)
+    spu = Spu(
+        tenant_id=tenant_id,
+        code=code,
+        name=name,
+        category_id=category_id,
+        i18n=i18n or {},
+        cost_price=cost_price,
+        sale_price=sale_price,
+        currency=currency,
+    )
     session.add(spu)
     try:
         await session.commit()
@@ -481,6 +496,20 @@ async def create_spu(
         await session.rollback()
         raise ConflictError("SPU code 已存在") from exc
     return spu
+
+
+def _spu_conditions(
+    *, tenant_id: UUID, keyword: str | None, status: str | None
+) -> list[Any]:
+    """列表与导出共用的 SPU 过滤条件。"""
+    conditions: list[Any] = [Spu.tenant_id == tenant_id]
+    if keyword:
+        conditions.append(
+            or_(Spu.code.ilike(f"%{keyword}%"), Spu.name.ilike(f"%{keyword}%"))
+        )
+    if status:
+        conditions.append(Spu.status == status)
+    return conditions
 
 
 async def list_spus(
@@ -492,13 +521,7 @@ async def list_spus(
     keyword: str | None = None,
     status: str | None = None,
 ) -> tuple[list[Spu], int]:
-    conditions: list[Any] = [Spu.tenant_id == tenant_id]
-    if keyword:
-        conditions.append(
-            or_(Spu.code.ilike(f"%{keyword}%"), Spu.name.ilike(f"%{keyword}%"))
-        )
-    if status:
-        conditions.append(Spu.status == status)
+    conditions = _spu_conditions(tenant_id=tenant_id, keyword=keyword, status=status)
     total = (
         await session.execute(select(func.count()).select_from(Spu).where(*conditions))
     ).scalar_one()
@@ -516,6 +539,159 @@ async def list_spus(
         .all()
     )
     return rows, int(total)
+
+
+async def export_spus(
+    session: AsyncSession,
+    *,
+    tenant_id: UUID,
+    keyword: str | None = None,
+    status: str | None = None,
+) -> list[Spu]:
+    """导出用：返回符合筛选条件的全部 SPU（不分页）。"""
+    conditions = _spu_conditions(tenant_id=tenant_id, keyword=keyword, status=status)
+    rows = (
+        await session.execute(
+            select(Spu)
+            .where(*conditions)
+            .order_by(Spu.created_at.desc(), Spu.id.desc())
+        )
+    ).scalars().all()
+    return list(rows)
+
+
+async def _find_import_record(
+    session: AsyncSession, *, tenant_id: UUID, import_key: str
+) -> SpuImportRecord | None:
+    record: SpuImportRecord | None = (
+        await session.execute(
+            select(SpuImportRecord).where(
+                SpuImportRecord.tenant_id == tenant_id,
+                SpuImportRecord.import_key == import_key,
+            )
+        )
+    ).scalar_one_or_none()
+    return record
+
+
+async def _validate_import_item(
+    session: AsyncSession,
+    *,
+    tenant_id: UUID,
+    item: SpuImportItem,
+    created_codes: set[str],
+) -> str | None:
+    """校验单行导入项，返回失败原因；合法返回 None。"""
+    if not item.code.strip():
+        return "code 不能为空"
+    if item.code in created_codes:
+        return "code 在批次内重复"
+    exists = (
+        await session.execute(
+            select(Spu.id).where(Spu.tenant_id == tenant_id, Spu.code == item.code)
+        )
+    ).scalar_one_or_none()
+    if exists is not None:
+        return "SPU code 已存在"
+    if item.category_id is not None:
+        category_exists = (
+            await session.execute(
+                select(Category.id).where(
+                    Category.tenant_id == tenant_id, Category.id == item.category_id
+                )
+            )
+        ).scalar_one_or_none()
+        if category_exists is None:
+            return "类目不存在"
+    sku_codes: set[str] = set()
+    for sku in item.skus:
+        if not sku.code.strip():
+            return "SKU code 不能为空"
+        if sku.code in sku_codes:
+            return "SKU code 重复"
+        sku_codes.add(sku.code)
+    return None
+
+
+async def import_spus(
+    session: AsyncSession,
+    *,
+    tenant_id: UUID,
+    import_key: str,
+    items: list[SpuImportItem],
+) -> SpuImportRecord:
+    """批量导入 SPU/SKU：幂等键复用已有结果，逐行 SAVEPOINT 隔离并显形失败行。"""
+    existing = await _find_import_record(session, tenant_id=tenant_id, import_key=import_key)
+    if existing is not None:
+        return existing
+
+    failures: list[dict[str, Any]] = []
+    succeeded = 0
+    created_codes: set[str] = set()
+    for row, item in enumerate(items, start=1):
+        reason = await _validate_import_item(
+            session, tenant_id=tenant_id, item=item, created_codes=created_codes
+        )
+        if reason is not None:
+            failures.append({"row": row, "code": item.code, "reason": reason})
+            continue
+        try:
+            async with session.begin_nested():
+                spu = Spu(
+                    tenant_id=tenant_id,
+                    code=item.code,
+                    name=item.name,
+                    category_id=item.category_id,
+                    status=item.status,
+                    i18n=item.i18n,
+                    cost_price=item.cost_price,
+                    sale_price=item.sale_price,
+                    currency=item.currency,
+                )
+                session.add(spu)
+                await session.flush()
+                session.add_all(
+                    [
+                        Sku(
+                            tenant_id=tenant_id,
+                            spu_id=spu.id,
+                            code=sku.code,
+                            barcode=sku.barcode,
+                            spec=sku.spec,
+                            cost_price=sku.cost_price,
+                            sale_price=sku.sale_price,
+                        )
+                        for sku in item.skus
+                    ]
+                )
+                await session.flush()
+        except IntegrityError:
+            failures.append({"row": row, "code": item.code, "reason": "数据冲突"})
+            continue
+        created_codes.add(item.code)
+        succeeded += 1
+
+    record = SpuImportRecord(
+        tenant_id=tenant_id,
+        import_key=import_key,
+        total=len(items),
+        succeeded=succeeded,
+        failed=len(failures),
+        failures=failures,
+    )
+    session.add(record)
+    try:
+        await session.commit()
+    except IntegrityError as exc:
+        await session.rollback()
+        # 并发下同 import_key 已被另一请求写入：返回已存记录
+        existing = await _find_import_record(
+            session, tenant_id=tenant_id, import_key=import_key
+        )
+        if existing is not None:
+            return existing
+        raise ConflictError("导入记录冲突") from exc
+    return record
 
 
 async def update_spu(
@@ -543,10 +719,20 @@ async def create_sku(
     code: str,
     barcode: str | None,
     spec: dict[str, Any],
+    cost_price: Decimal | None = None,
+    sale_price: Decimal | None = None,
+    currency: str | None = None,
 ) -> Sku:
     await get_spu(session, tenant_id=tenant_id, spu_id=spu_id)
     sku = Sku(
-        tenant_id=tenant_id, spu_id=spu_id, code=code, barcode=barcode, spec=spec
+        tenant_id=tenant_id,
+        spu_id=spu_id,
+        code=code,
+        barcode=barcode,
+        spec=spec,
+        cost_price=cost_price,
+        sale_price=sale_price,
+        currency=currency,
     )
     session.add(sku)
     try:

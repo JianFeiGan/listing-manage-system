@@ -338,3 +338,43 @@ class ChannelMappingResponse(BaseModel):
     spu_id: UUID
     platform: PlatformCode
     channel_fields: dict[str, Any]
+
+
+class SpuImportSku(BaseModel):
+    code: str = Field(min_length=1, max_length=64)
+    barcode: str | None = Field(default=None, max_length=100)
+    spec: dict[str, Any] = Field(default_factory=dict)
+    cost_price: Decimal | None = Field(default=None, max_digits=18, decimal_places=4)
+    sale_price: Decimal | None = Field(default=None, max_digits=18, decimal_places=4)
+
+
+class SpuImportItem(BaseModel):
+    code: str = Field(min_length=1, max_length=64)
+    name: str = Field(min_length=1, max_length=200)
+    category_id: UUID | None = None
+    status: SpuStatus = "draft"
+    i18n: dict[str, Any] = Field(default_factory=dict)
+    cost_price: Decimal | None = Field(default=None, max_digits=18, decimal_places=4)
+    sale_price: Decimal | None = Field(default=None, max_digits=18, decimal_places=4)
+    currency: str = Field(default="CNY", min_length=3, max_length=3)
+    skus: list[SpuImportSku] = Field(default_factory=list)
+
+
+class SpuImportRequest(BaseModel):
+    import_key: str = Field(min_length=1, max_length=128)
+    items: list[SpuImportItem] = Field(min_length=1, max_length=1000)
+
+
+class SpuImportFailure(BaseModel):
+    row: int
+    code: str
+    reason: str
+
+
+class SpuImportResponse(BaseModel):
+    import_id: UUID
+    import_key: str
+    total: int
+    succeeded: int
+    failed: int
+    failures: list[SpuImportFailure]
