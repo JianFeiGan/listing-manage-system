@@ -23,7 +23,7 @@ addopts = "--cov --cov-report=term-missing --cov-fail-under=80"
 
 [tool.coverage.run]
 concurrency = ["greenlet", "thread"]
-source = ["lms_shared", "lms_plugin_sdk", "lms_identity", "lms_gateway", "lms_worker", "lms_plugin_runner", "lms_product", "lms_platform"]
+source = ["lms_shared", "lms_plugin_sdk", "lms_identity", "lms_gateway", "lms_worker", "lms_plugin_runner", "lms_product", "lms_platform", "lms_supply"]
 
 [tool.coverage.report]
 fail_under = 80

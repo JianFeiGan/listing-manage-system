@@ -18,6 +18,7 @@ members = [
     "lms-plugin-sdk",
     "lms-product",
     "lms-shared",
+    "lms-supply",
     "lms-worker",
 ]
 
@@ -1267,6 +1268,45 @@ requires-dist = [
 [package.metadata.requires-dev]
 dev = [
     { name = "pytest-asyncio" },
+    { name = "testcontainers", extras = ["postgres"] },
+]
+
+[[package]]
+name = "lms-supply"
+version = "0.1.0"
+source = { editable = "services/supply" }
+dependencies = [
+    { name = "alembic" },
+    { name = "fastapi" },
+    { name = "httpx" },
+    { name = "lms-shared" },
+    { name = "pydantic" },
+    { name = "uvicorn" },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "pytest" },
+    { name = "pytest-asyncio" },
+    { name = "respx" },
+    { name = "testcontainers" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "alembic", specifier = ">=1.13" },
+    { name = "fastapi", specifier = ">=0.115" },
+    { name = "httpx", specifier = ">=0.27" },
+    { name = "lms-shared", editable = "packages/shared" },
+    { name = "pydantic", specifier = ">=2" },
+    { name = "uvicorn", specifier = ">=0.30" },
+]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "pytest" },
+    { name = "pytest-asyncio" },
+    { name = "respx" },
     { name = "testcontainers", extras = ["postgres"] },
 ]
 
