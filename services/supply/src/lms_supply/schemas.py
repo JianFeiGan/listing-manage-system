@@ -494,3 +494,149 @@ class ReconciliationListResponse(BaseModel):
     total: int
     page: int
     page_size: int
+
+
+LogisticsChannelType = Literal["first_leg", "express", "last_mile"]
+LogisticsChannelStatus = Literal["active", "disabled"]
+
+
+class LogisticsChannelCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+    carrier: str = Field(min_length=1, max_length=200)
+    type: LogisticsChannelType
+    status: LogisticsChannelStatus = "active"
+
+
+class LogisticsChannelUpdate(BaseModel):
+    name: str | None = Field(default=None, max_length=200)
+    carrier: str | None = Field(default=None, max_length=200)
+    type: LogisticsChannelType | None = None
+    status: LogisticsChannelStatus | None = None
+
+    @model_validator(mode="after")
+    def _reject_blank_name_carrier(self) -> LogisticsChannelUpdate:
+        """显式传 name/carrier 为 null 或空串拒绝，避免清空渠道名称或承运商。"""
+        if "name" in self.model_fields_set and (self.name is None or self.name == ""):
+            raise ValueError("name 不能为空")
+        if "carrier" in self.model_fields_set and (self.carrier is None or self.carrier == ""):
+            raise ValueError("carrier 不能为空")
+        return self
+
+
+class LogisticsChannelResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    name: str
+    carrier: str
+    type: LogisticsChannelType
+    status: LogisticsChannelStatus
+    created_at: datetime
+    updated_at: datetime | None
+
+
+class LogisticsChannelListResponse(BaseModel):
+    items: list[LogisticsChannelResponse]
+    total: int
+    page: int
+    page_size: int
+
+
+class ShipmentItemCreate(BaseModel):
+    sku_id: UUID
+    planned_qty: int = Field(gt=0)
+
+
+class ShipmentCreate(BaseModel):
+    shipment_no: str = Field(min_length=1, max_length=64)
+    channel_id: UUID
+    ref_type: str = Field(default="manual", min_length=1, max_length=32)
+    ref_id: UUID | None = None
+    tracking_no: str | None = Field(default=None, max_length=128)
+    currency: str = Field(default="CNY", min_length=3, max_length=3)
+    cost: Decimal = Field(default=Decimal("0"), ge=0)
+    items: list[ShipmentItemCreate] = Field(min_length=1, max_length=500)
+
+
+class ShipmentItemResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    sku_id: UUID
+    planned_qty: int
+    packed_qty: int
+    carton_no: str | None
+
+
+class TrackingEventResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    shipment_id: UUID
+    happened_at: datetime
+    description: str
+    location: str | None
+
+
+class ShipmentResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    shipment_no: str
+    channel_id: UUID
+    ref_type: str
+    ref_id: UUID | None
+    tracking_no: str | None
+    status: str
+    cost: Decimal
+    currency: str
+    created_at: datetime
+    updated_at: datetime | None
+
+
+class ShipmentDetailResponse(ShipmentResponse):
+    items: list[ShipmentItemResponse]
+    tracking_events: list[TrackingEventResponse]
+
+
+class ShipmentListResponse(BaseModel):
+    items: list[ShipmentResponse]
+    total: int
+    page: int
+    page_size: int
+
+
+class ShipmentPackItem(BaseModel):
+    item_id: UUID
+    packed_qty: int = Field(ge=0)
+    carton_no: str | None = Field(default=None, max_length=64)
+
+
+class ShipmentPackRequest(BaseModel):
+    items: list[ShipmentPackItem] = Field(min_length=1, max_length=500)
+
+
+class ShipmentUpdate(BaseModel):
+    tracking_no: str | None = Field(default=None, max_length=128)
+    cost: Decimal | None = Field(default=None, ge=0)
+    currency: str | None = Field(default=None, min_length=3, max_length=3)
+
+    @model_validator(mode="after")
+    def _reject_null_cost_currency(self) -> ShipmentUpdate:
+        """cost/currency 显式传 null 拒绝；tracking_no 允许 null 表示清空。"""
+        if "cost" in self.model_fields_set and self.cost is None:
+            raise ValueError("cost 不能为 null")
+        if "currency" in self.model_fields_set and self.currency is None:
+            raise ValueError("currency 不能为 null")
+        return self
+
+
+class ShipmentTransitionRequest(BaseModel):
+    action: Literal["ship", "start_transit", "deliver", "cancel"]
+    description: str | None = Field(default=None, max_length=500)
+
+
+class TrackingEventCreate(BaseModel):
+    happened_at: datetime | None = None
+    description: str = Field(min_length=1, max_length=500)
+    location: str | None = Field(default=None, max_length=200)

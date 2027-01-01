@@ -14,6 +14,7 @@ from lms_shared.relay import run_relay_forever
 from lms_supply.api import (
     inventory,
     inventory_tools,
+    logistics,
     purchase,
     suppliers,
     transfers_counts,
@@ -59,6 +60,7 @@ def create_app() -> FastAPI:
     application.include_router(purchase.router)
     application.include_router(transfers_counts.router)
     application.include_router(inventory_tools.router)
+    application.include_router(logistics.router)
 
     @application.exception_handler(AppError)
     async def _handle_app_error(request: Request, exc: AppError) -> JSONResponse:
