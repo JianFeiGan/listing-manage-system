@@ -595,7 +595,9 @@ async def test_development_project_is_tenant_isolated(client, make_auth) -> None
 - `adapters/tiktok.py`：类名 `TikTokShopAdapter`，`platform = "tiktok_shop"`。
 - **4 个适配器的授权 URL / token endpoint / 参数 / 响应字段，以 `docs/project/reviews/2027-01-01-platform-api-research.md` 的「已核实」内容为准**（未核实项不得写成确定性实现，若研究文档标记未核实需在代码注释中标明）。
 - 错误归一化：HTTP 非 2xx / 网络错误 → `PlatformError`（4xx 认证类 `retryable=False`；5xx / 超时 `retryable=True`；`raw` 保留原始响应 JSON；`message` 不得包含 token/secret）。
-- `capabilities()` 各平台按研究文档的核实结果给出布尔值。
+- `capabilities()` 按研究文档核实结果给出（未核实不对外承诺）：amazon / ebay 五项全 True；tiktok_shop `ads=False`（Open API 无广告类目），其余 True；temu `settlements=False`（独立结算 API 未核实），其余 True。
+- Temu 无已核实的 refresh token 机制：`TemuAdapter.refresh_access_token` 抛 `PlatformError(code="UNSUPPORTED_REFRESH", message="Temu 不支持 refresh token，需重新授权", retryable=False)`（注释注明依据研究文档 §4.2 / §5.1）；对应 refresh 测试断言抛该 `PlatformError` 且 `code == "UNSUPPORTED_REFRESH"`（`test_temu_refresh_access_token` 断言此行为）。其余平台 refresh 测试正常 mock token endpoint。
+- `fetch_shop` 优先用研究文档已核实的店铺/账号接口；若该平台无已核实店铺信息接口，允许抛 `PlatformError(code="SHOP_INFO_UNVERIFIED", message="该平台店铺信息接口未核实", retryable=False)` 并在代码注释说明（测试与实现一致）。
 
 - [ ] **Step 1: 写失败测试** `services/platform/tests/test_adapters.py`（用 `respx` mock httpx）：
   - `test_registry_returns_adapter_for_each_supported_platform`（4 个 platform 都能 `get_adapter`，未知平台抛错）
@@ -622,8 +624,9 @@ async def test_development_project_is_tenant_isolated(client, make_auth) -> None
 - `oauth.py` 公开函数（都接收 `session`，调用方已 `set_tenant`；`tenant_id` 用于 state 校验）：
   - `async def build_authorize_url(session, *, tenant_id: UUID, shop_id: UUID) -> tuple[str, str]`：加载 shop（404）→ platform_account.platform → credential（不存在 → 404 `"平台凭据未配置"`）→ `get_adapter(platform)`；`state = jwt.encode({"shop_id": str(shop_id), "tenant_id": str(tenant_id), "nonce": uuid4().hex, "exp": now + 10min}, settings.jwt_secret, algorithm=settings.jwt_algorithm)`；返回 `(adapter.authorize_url(state=..., redirect_uri=settings.oauth_redirect_uri, credentials=PlatformCredentials(client_id, client_secret)), state)`
   - `async def complete_authorization(session, *, tenant_id: UUID, shop_id: UUID, code: str, state: str) -> Authorization`：校验 state（验签 + `exp` + `shop_id`/`tenant_id` 匹配，失败 → `ConflictError("授权 state 无效或已过期")`）→ `adapter.exchange_code(...)` → 写/更新 `authorization`（`access_token_enc=cipher.encrypt(...)`、`refresh_token_enc=...`、`expires_at`、`status="active"`、`last_error=None`）；同一 shop 已有 authorization 则更新
-  - `async def get_valid_access_token(session, *, tenant_id: UUID, shop_id: UUID) -> str`：取 authorization（无/`status != "active"` → `ConflictError("店铺未授权或授权已失效")`）；若 `expires_at is None` 或 `expires_at - now > timedelta(seconds=settings.token_refresh_skew_seconds)` → 直接返回 `cipher.decrypt(access_token_enc)`；否则用 `refresh_token_enc` 解密调 `adapter.refresh_access_token(...)`，成功则更新密文与 `expires_at` 并返回新 token；失败（`PlatformError`）→ `status="invalid"`、`last_error=str(exc)`（截断 ≤500）、commit，并抛 `AppError(status_code=502, code="UPSTREAM_ERROR", message="平台授权刷新失败")`（不泄露平台原始响应）
-  - `async def refresh_authorization(session, *, tenant_id: UUID, shop_id: UUID) -> Authorization`：强制用 refresh_token 刷新（成功更新；失败同上置 invalid 并抛 `AppError(502, "UPSTREAM_ERROR", ...)`）
+  - `async def get_valid_access_token(session, *, tenant_id: UUID, shop_id: UUID) -> str`：取 authorization（无/`status != "active"` → `ConflictError("店铺未授权或授权已失效")`）；若 `expires_at is None` 或 `expires_at - now > timedelta(seconds=settings.token_refresh_skew_seconds)` → 直接返回 `cipher.decrypt(access_token_enc)`；否则用 `refresh_token_enc` 解密调 `adapter.refresh_access_token(...)`，成功则更新密文与 `expires_at` 并返回新 token；失败（`PlatformError`）→ `status="invalid"`、`last_error=str(exc)`（截断 ≤500）、commit，并抛 `UpstreamError("平台授权刷新失败")`（不泄露平台原始响应）
+  - `async def refresh_authorization(session, *, tenant_id: UUID, shop_id: UUID) -> Authorization`：强制用 refresh_token 刷新（成功更新；失败同上置 invalid 并抛 `UpstreamError("平台授权刷新失败")`）
+- `oauth.py` 定义 `class UpstreamError(AppError): code = "UPSTREAM_ERROR"; status_code = 502`（`AppError.__init__` 只接收 `message`）。
 - HTTP（`platform:write`）：
   - `GET /api/v1/shops/{id}/authorize-url` → `{authorize_url, state}`
   - `POST /api/v1/shops/{id}/authorize` body `{code: str, state: str}` → `{shop_id, status: "active", expires_at}`
@@ -634,7 +637,7 @@ async def test_development_project_is_tenant_isolated(client, make_auth) -> None
   - `test_complete_authorization_rejects_bad_state`
   - `test_get_valid_access_token_refreshes_when_expiring`（authorization.expires_at = now + 30s，respx mock refresh → 返回新 token 且 DB 更新）
   - `test_get_valid_access_token_returns_cached_token_when_fresh`
-  - `test_refresh_failure_marks_authorization_invalid`（respx 400 → `UPSTREAM_ERROR` 502；DB status=invalid、last_error 非空）
+  - `test_refresh_failure_marks_authorization_invalid`（respx 400 → 抛 `UpstreamError`（HTTP 502、code `UPSTREAM_ERROR`）；DB status=invalid、last_error 非空）
   - `test_authorize_requires_write_permission_403`、`test_authorize_url_cross_tenant_404`
 
 - [ ] **Step 1: 写失败测试**
