@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+import asyncio
 from decimal import Decimal
 from typing import Any
 from uuid import UUID, uuid4
 
 from httpx import AsyncClient
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 
 async def _create_channel(
@@ -580,3 +583,159 @@ async def test_logistics_write_permission_403(
     for resp in forbidden:
         assert resp.status_code == 403, resp.text
         assert resp.json()["code"] == "PERMISSION_DENIED"
+
+
+async def test_shipment_writes_acquire_advisory_lock(
+    client: AsyncClient, make_auth: Any, mock_sku_resolve: Any, monkeypatch: Any
+) -> None:
+    """PATCH / pack / transitions / tracking-events 均先取同一物流单的 advisory lock。"""
+    from lms_supply.api import logistics
+
+    tenant_id = uuid4()
+    auth = make_auth(tenant_id)
+    channel_id = (await _create_channel(client, auth)).json()["id"]
+    sku = str(uuid4())
+    created = await _create_shipment(
+        client,
+        auth,
+        shipment_no="SH-LOCK-1",
+        channel_id=channel_id,
+        items=[{"sku_id": sku, "planned_qty": 2}],
+    )
+    assert created.status_code == 201, created.text
+    shipment = created.json()
+    shipment_id = shipment["id"]
+    item_id = shipment["items"][0]["id"]
+
+    calls: list[tuple[UUID, UUID]] = []
+    original = logistics._lock_shipment
+
+    async def _recording_lock(
+        session: AsyncSession, *, tenant_id: UUID, shipment_id: UUID
+    ) -> None:
+        calls.append((tenant_id, shipment_id))
+        await original(session, tenant_id=tenant_id, shipment_id=shipment_id)
+
+    monkeypatch.setattr(logistics, "_lock_shipment", _recording_lock)
+
+    patched = await client.patch(
+        f"/api/v1/shipments/{shipment_id}", json={"cost": "12.5"}, headers=auth
+    )
+    assert patched.status_code == 200, patched.text
+    packed = await client.post(
+        f"/api/v1/shipments/{shipment_id}/pack",
+        json={"items": [{"item_id": item_id, "packed_qty": 1}]},
+        headers=auth,
+    )
+    assert packed.status_code == 200, packed.text
+    event = await client.post(
+        f"/api/v1/shipments/{shipment_id}/tracking-events",
+        json={"description": "已揽收"},
+        headers=auth,
+    )
+    assert event.status_code == 201, event.text
+    shipped = await _transition(client, auth, shipment_id, "ship")
+    assert shipped.status_code == 200, shipped.text
+
+    expected = (tenant_id, UUID(shipment_id))
+    assert calls == [expected, expected, expected, expected]
+
+
+async def test_shipment_concurrent_ship_applies_once(
+    client: AsyncClient,
+    make_auth: Any,
+    mock_sku_resolve: Any,
+    monkeypatch: Any,
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    """并发重复 ship：第二个请求阻塞在物流单 advisory lock，锁释放后读到 shipped 返回 409。"""
+    from lms_supply.api import logistics
+
+    tenant_id = uuid4()
+    auth = make_auth(tenant_id)
+    channel_id = (await _create_channel(client, auth)).json()["id"]
+    sku = str(uuid4())
+    created = await _create_shipment(
+        client,
+        auth,
+        shipment_no="SH-RACE-1",
+        channel_id=channel_id,
+        items=[{"sku_id": sku, "planned_qty": 3}],
+    )
+    assert created.status_code == 201, created.text
+    shipment_id = created.json()["id"]
+    item_id = created.json()["items"][0]["id"]
+    pack = await client.post(
+        f"/api/v1/shipments/{shipment_id}/pack",
+        json={"items": [{"item_id": item_id, "packed_qty": 3}]},
+        headers=auth,
+    )
+    assert pack.status_code == 200, pack.text
+
+    entered = asyncio.Event()
+    release = asyncio.Event()
+    original_load = logistics._load_shipment
+    paused = False
+
+    async def _pausing_load(
+        session: AsyncSession, *, tenant_id: UUID, shipment_id: UUID
+    ) -> Any:
+        nonlocal paused
+        shipment = await original_load(session, tenant_id=tenant_id, shipment_id=shipment_id)
+        if not paused:
+            paused = True
+            entered.set()
+            await release.wait()
+        return shipment
+
+    monkeypatch.setattr(logistics, "_load_shipment", _pausing_load)
+
+    first = asyncio.create_task(_transition(client, auth, shipment_id, "ship"))
+    second: asyncio.Task[Any] | None = None
+    wait_error: Exception | None = None
+    try:
+        await asyncio.wait_for(entered.wait(), timeout=5)
+        second = asyncio.create_task(_transition(client, auth, shipment_id, "ship"))
+        # 轮询 pg_locks：第二个请求应阻塞在未授予的 advisory 锁上（无锁实现会直接完成）
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + 5
+        observed_waiter = False
+        while loop.time() < deadline:
+            async with session_factory() as probe:
+                waiting = (
+                    await probe.execute(
+                        text(
+                            "SELECT EXISTS (SELECT 1 FROM pg_locks "
+                            "WHERE locktype = 'advisory' AND NOT granted)"
+                        )
+                    )
+                ).scalar_one()
+            if waiting:
+                observed_waiter = True
+                break
+            if second.done():
+                break
+            await asyncio.sleep(0.01)
+        if not observed_waiter:
+            wait_error = AssertionError("第二个 ship 请求未阻塞在物流单 advisory lock 上")
+    finally:
+        release.set()
+    first_resp = await first
+    second_resp = await second if second is not None else None
+    if wait_error is not None:
+        raise wait_error
+    assert first_resp.status_code == 200, first_resp.text
+    assert first_resp.json()["status"] == "shipped"
+    assert second_resp is not None
+    assert second_resp.status_code == 409, second_resp.text
+    assert second_resp.json()["code"] == "CONFLICT"
+
+    detail = await client.get(f"/api/v1/shipments/{shipment_id}", headers=auth)
+    assert detail.status_code == 200
+    assert detail.json()["status"] == "shipped"
+    shipped_events = [
+        event
+        for event in detail.json()["tracking_events"]
+        if event["description"] == "物流状态变更为 shipped"
+    ]
+    assert len(shipped_events) == 1

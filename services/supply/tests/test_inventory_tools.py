@@ -209,6 +209,75 @@ async def test_opening_import_idempotent_and_upstream_failure_atomic(
     assert import_count == 1
 
 
+async def test_opening_import_concurrent_same_key_returns_existing_record(
+    client: AsyncClient,
+    make_auth: Any,
+    mock_sku_resolve: Any,
+    monkeypatch: Any,
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    """并发同 import_key：commit 冲突回滚后重设租户上下文再回查，返回已存记录而非 500。"""
+    from lms_supply.api import inventory_tools
+    from lms_supply.models import InventoryOpeningImport
+
+    tenant_id = uuid4()
+    auth = make_auth(tenant_id)
+    await _make_warehouse(client, auth, "并发仓")
+    winner_id: UUID | None = None
+    original_apply = inventory_tools.apply_on_hand_change
+
+    async def _apply_with_race(session: AsyncSession, **kwargs: Any) -> Any:
+        nonlocal winner_id
+        if winner_id is None:
+            # 模拟并发请求：在前置查重之后、本请求提交之前写入并提交同 import_key 记录
+            async with session_factory() as other:
+                await set_tenant(other, tenant_id)
+                winner = InventoryOpeningImport(
+                    tenant_id=tenant_id,
+                    import_key="race-open-001",
+                    batch_id=uuid4(),
+                    total=7,
+                    succeeded=6,
+                    failed=1,
+                    failures=[],
+                )
+                other.add(winner)
+                await other.commit()
+                winner_id = winner.id
+        return await original_apply(session, **kwargs)
+
+    monkeypatch.setattr(inventory_tools, "apply_on_hand_change", _apply_with_race)
+    resp = await client.post(
+        "/api/v1/inventory-opening-imports",
+        json={
+            "import_key": "race-open-001",
+            "rows": [{"warehouse_name": "并发仓", "sku_code": "SKU-RACE", "qty": 10}],
+        },
+        headers=auth,
+    )
+    assert resp.status_code == 200, resp.text
+    assert winner_id is not None
+    body = resp.json()
+    assert body["import_id"] == str(winner_id)
+    assert body["total"] == 7
+    assert body["succeeded"] == 6
+    assert body["failed"] == 1
+    assert body["failures"] == []
+
+    # 竞争失败方事务已回滚：不重复加库存、不残留流水与第二条导入记录
+    balances = await client.get("/api/v1/inventory-balances", headers=auth)
+    assert balances.status_code == 200
+    assert balances.json()["total"] == 0
+    ledger = await client.get("/api/v1/inventory-ledger", headers=auth)
+    assert ledger.json()["total"] == 0
+    async with session_factory() as session:
+        await set_tenant(session, tenant_id)
+        count = (
+            await session.execute(text("SELECT count(*) FROM supply.inventory_opening_import"))
+        ).scalar_one()
+    assert count == 1
+
+
 async def test_inventory_warnings_safety_stock_and_out_of_stock(
     client: AsyncClient, make_auth: Any
 ) -> None:

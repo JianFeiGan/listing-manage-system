@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, Query
 from lms_shared.auth import CurrentUser, require_permission
 from lms_shared.db import set_tenant
 from lms_shared.errors import ConflictError, NotFoundError
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -49,6 +49,16 @@ def _shipment_detail(
         **base.model_dump(),
         items=[ShipmentItemResponse.model_validate(item) for item in items],
         tracking_events=[TrackingEventResponse.model_validate(event) for event in tracking_events],
+    )
+
+
+async def _lock_shipment(
+    session: AsyncSession, *, tenant_id: UUID, shipment_id: UUID
+) -> None:
+    """对同一物流单的写操作加事务级 advisory lock，串行化 PATCH/pack/transitions/轨迹追加。"""
+    await session.execute(
+        text("SELECT pg_advisory_xact_lock(hashtextextended(:k, 0))"),
+        {"k": f"shipment:{tenant_id}:{shipment_id}"},
     )
 
 
@@ -339,6 +349,7 @@ async def update_shipment(
     current: Annotated[CurrentUser, Depends(require_permission("supply:write"))],
 ) -> ShipmentDetailResponse:
     await set_tenant(session, current.tenant_id)
+    await _lock_shipment(session, tenant_id=current.tenant_id, shipment_id=shipment_id)
     shipment = await _load_shipment(
         session, tenant_id=current.tenant_id, shipment_id=shipment_id
     )
@@ -366,6 +377,7 @@ async def pack_shipment(
     current: Annotated[CurrentUser, Depends(require_permission("supply:write"))],
 ) -> ShipmentDetailResponse:
     await set_tenant(session, current.tenant_id)
+    await _lock_shipment(session, tenant_id=current.tenant_id, shipment_id=shipment_id)
     shipment = await _load_shipment(
         session, tenant_id=current.tenant_id, shipment_id=shipment_id
     )
@@ -409,6 +421,7 @@ async def transition_shipment(
     current: Annotated[CurrentUser, Depends(require_permission("supply:write"))],
 ) -> ShipmentDetailResponse:
     await set_tenant(session, current.tenant_id)
+    await _lock_shipment(session, tenant_id=current.tenant_id, shipment_id=shipment_id)
     shipment = await _load_shipment(
         session, tenant_id=current.tenant_id, shipment_id=shipment_id
     )
@@ -462,6 +475,7 @@ async def create_tracking_event(
     current: Annotated[CurrentUser, Depends(require_permission("supply:write"))],
 ) -> TrackingEventResponse:
     await set_tenant(session, current.tenant_id)
+    await _lock_shipment(session, tenant_id=current.tenant_id, shipment_id=shipment_id)
     shipment = await _load_shipment(
         session, tenant_id=current.tenant_id, shipment_id=shipment_id
     )

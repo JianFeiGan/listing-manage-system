@@ -6,8 +6,9 @@ from uuid import UUID, uuid4
 from fastapi import APIRouter, Depends, Query
 from lms_shared.auth import CurrentUser, require_permission
 from lms_shared.db import set_tenant
-from lms_shared.errors import NotFoundError
+from lms_shared.errors import ConflictError, NotFoundError
 from sqlalchemy import and_, func, or_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from lms_supply import service
@@ -155,8 +156,24 @@ async def create_opening_import(
         failed=failed,
         failures=[failure.model_dump() for failure in failures],
     )
-    session.add(record)
-    await session.commit()
+    try:
+        session.add(record)
+        await session.commit()
+    except IntegrityError as exc:
+        await session.rollback()
+        # 并发同 import_key：回滚后重设租户上下文再查一次，命中则返回已存记录（幂等）
+        await set_tenant(session, current.tenant_id)
+        existing = (
+            await session.execute(
+                select(InventoryOpeningImport).where(
+                    InventoryOpeningImport.tenant_id == current.tenant_id,
+                    InventoryOpeningImport.import_key == body.import_key,
+                )
+            )
+        ).scalar_one_or_none()
+        if existing is not None:
+            return _opening_import_response(existing)
+        raise ConflictError("期初导入记录冲突") from exc
     return _opening_import_response(record)
 
 
