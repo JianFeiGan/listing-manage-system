@@ -42,16 +42,16 @@ V1 采用「12 模块全量交付，按 M1–M8 里程碑推进」路线。M1 �
 - 仓库：`warehouse`（名称、`type` ∈ `self`（自营仓）/ `platform`（平台仓如 FBA）/ `third_party`（第三方仓）、状态 `active`/`disabled`）。CRUD + 分页。
 - 库存模型：`inventory_balance`（`warehouse_id`, `sku_id`, `on_hand` 在库, `available` 可售, `reserved` 占用, `in_transit` 在途, `frozen` 冻结, `safety_stock` 安全库存默认 0, `version` 乐观锁），unique `(tenant_id, warehouse_id, sku_id)`。
   - 不变量：`on_hand = available + reserved + frozen`（非负约束由 DB CHECK 兜底：各数量列 ≥ 0）。
-- 流水账：`inventory_ledger`（`change_type` ∈ `inbound`/`outbound`/`transfer_out`/`transfer_in`/`count_adjust`/`manual_adjust`/`purchase_return_out`/`opening`/`reserve`/`release`/`freeze`/`unfreeze`，`qty_delta` 有正负，`before_qty`/`after_qty` 快照，`ref_type`, `ref_id`, `occurred_at`）。**append-only**：迁移中对 `app_user` `REVOKE UPDATE, DELETE ON supply.inventory_ledger`，API 不提供修改/删除入口。
+- 流水账：`inventory_ledger`（`change_type` ∈ `inbound`/`outbound`/`transfer_out`/`transfer_in`/`count_adjust`/`manual_adjust`/`purchase_return_out`/`opening`（仅记 `on_hand` 变动，ADR 0001），`qty_delta` 非零且 `before_qty + qty_delta = after_qty`，`ref_type`, `ref_id`, `occurred_at`）。**append-only**：迁移中对 `app_user` `REVOKE UPDATE, DELETE ON supply.inventory_ledger`，API 不提供修改/删除入口。
   - 每次库存变动在同一事务内：更新 `inventory_balance` → 写 `inventory_ledger` → 写 `outbox`（事件 `inventory.balance.changed`，载荷 `sku_id, warehouse_id, delta, on_hand, available`）。
-- 手工出入库/调整：`POST /api/v1/inventory-adjustments`（body `warehouse_id`, `sku_id`, `change_type`（`inbound`/`outbound`/`manual_adjust`/`freeze`/`unfreeze`/`reserve`/`release`）, `qty`（>0）, `reason`）；出库/冻结/占用不得使可用/在库为负（违反返回 409）。
+- 手工出入库/调整：`POST /api/v1/inventory-adjustments`（body `warehouse_id`, `sku_id`, `change_type`（`inbound`/`outbound`/`manual_adjust`）, `qty`（`inbound`/`outbound` 要求 >0，`manual_adjust` 允许非零正负整数）, `reason`）；调整同步改变 `on_hand` 与 `available`，不得使任一为负（违反返回 409）；`reserved`/`frozen` 的占用/释放在 M4 订单占用内部接口落地（ADR 0001）。
 - 调拨：`stock_transfer` + `stock_transfer_line`（状态 `draft → in_transit → received` / `cancelled`）：
   - 发货（`draft→in_transit`）：from 仓 `on_hand`/`available` 扣减，`to` 仓 `in_transit` 增加；写 `transfer_out` 流水（负数）。
   - 收货（`in_transit→received`）：to 仓 `in_transit` 转 `available`/`on_hand`；写 `transfer_in` 流水（正数）。
   - 验收：调拨全程两仓总 `on_hand + in_transit` 守恒；库存不足发货 409。
 - 盘点：`stock_count` + `stock_count_line`（状态 `draft → counting → completed` / `cancelled`）：创建明细快照 `book_qty`，录入 `counted_qty`，完成（`counting→completed`）时按 `counted_qty - 当前 on_hand` 计算差异写 `count_adjust` 流水并修正 `on_hand`/`available`（冻结/占用不动）。
   - 验收：盘盈盘亏生成对应正负 `count_adjust` 流水，完成后 `on_hand` 等于 `counted_qty`（无并发其他调整前提下）；余额始终等于流水聚合（提供对账自检测试）。
-- 期初库存导入（design §7.1 #1）：`POST /api/v1/inventory-opening-imports`（接收 CSV 文本或结构化行列表 `{warehouse_code, sku_code, qty}`）：逐行校验（仓库存在、SKU 在 product 存在或仅按租户内 sku_code 校验——为避免跨库直连，本期导入行按 `sku_code` 记录并传 `sku_id` 或内部 API 校验；**裁定见设计细化**：product 提供内部 SKU 批量校验接口 `POST /internal/skus/resolve` 供 supply 同步调用，带内部 token + 租户头）。返回 `{total, succeeded, failed, failures:[{row, reason}], import_id}`，成功行写 `opening` 流水（重复导入同一 `import_key` 幂等返回原结果，不重复加库存）。
+- 期初库存导入（design §7.1 #1）：`POST /api/v1/inventory-opening-imports`（body `{import_key, rows: [{warehouse_name, sku_code, qty}]}`）：逐行校验（仓库存在且 active、SKU 经 product 内部接口 `POST /internal/skus/resolve`（带 `X-Internal-Token` + `X-Tenant-Id`）校验存在、`qty > 0`）。返回 `{import_id, import_key, total, succeeded, failed, failures:[{row, warehouse_name, sku_code, reason}]}`，成功行写 `opening` 流水（重复导入同一 `import_key` 幂等返回原结果，不重复加库存）。
   - 验收：导入条数对账（`succeeded + failed == total`）；失败行及原因可见；库存与流水一致。
 - 预警：`GET /api/v1/inventory-warnings?warehouse_id=` 返回安全库存预警（`available < safety_stock`）与断货（`available == 0`）列表。
 - 平台库存对账（§3.2.4）：`POST /api/v1/inventory-reconciliations`（body `warehouse_id` + `items:[{sku_id, platform_qty}]`）比对本地 `on_hand` 与 `platform_qty`，落 `inventory_reconciliation` + 明细（`local_qty`, `platform_qty`, `diff_qty`, `status`），可查询差异列表。
@@ -69,7 +69,7 @@ V1 采用「12 模块全量交付，按 M1–M8 里程碑推进」路线。M1 �
 ### 3.4 商品期初批量导入导出（补齐 design §3.2.2，M1 收尾遗留）
 
 - product 服务新增：
-  - `POST /api/v1/spus/import`：接收结构化行（或 CSV 文本，`format: "csv" | "json"`），每行含 `code, name, category_code?（或 category_id）, status?` 及可选 `skus:[{code, barcode?, spec?}]`；逐行校验并部分提交（失败行不影响其他行成功，满足「失败行可见」），返回 `{import_id, total, succeeded, failed, failures:[{row, code, reason}]}`；`import_key` 幂等。
+  - `POST /api/v1/spus/import`：接收结构化行（或 CSV 文本，`format: "csv" | "json"`），每行含 `code, name, category_id?, status?` 及可选 `skus:[{code, barcode?, spec?}]`；逐行校验并部分提交（失败行不影响其他行成功，满足「失败行可见」），返回 `{import_id, total, succeeded, failed, failures:[{row, code, reason}]}`；`import_key` 幂等。
   - `GET /api/v1/spus/export?status=&keyword=`：导出 CSV（含 UTF-8 BOM 以便 Excel 打开或纯 UTF-8 CSV，测试断言表头与行内容一致），行数与筛选结果一致。
   - 多语言与价格字段（§3.2.2）：SPU 增加 `i18n jsonb`（默认 `{}`，存各语言 title/description/bullets/keywords）与 `cost_price`/`sale_price numeric(18,4)` + `currency char(3)`（成本/售价/币种），SKU 增加 `cost_price`/`sale_price`（可空），平台价存 `channel_mapping.channel_fields`；汇率在 M5 `finance.exchange_rate`（设计 §3.2 finance 表已定义）统一管理与换算。同步扩展 SPU/SKU 创建/PATCH/响应与导入导出字段。
   - 验收：导入混合合法/非法行时 `succeeded + failed == total`、失败行含行号与原因、导入成功数据可通过列表/导出查回；多语言与价格字段写入读回一致；汇率换算在 M5 finance 验收。
