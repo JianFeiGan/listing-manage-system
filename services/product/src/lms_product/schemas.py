@@ -1,11 +1,17 @@
 from __future__ import annotations
 
-from typing import Literal
+from datetime import datetime
+from decimal import Decimal
+from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 AttributeType = Literal["text", "number", "select", "bool"]
+ProjectStatus = Literal[
+    "draft", "in_progress", "review", "approved", "rejected", "converted", "cancelled"
+]
+TransitionAction = Literal["start", "submit_review", "approve", "reject", "cancel", "convert"]
 
 
 class CategoryCreate(BaseModel):
@@ -36,3 +42,80 @@ class AttributeResponse(BaseModel):
     name: str
     type: AttributeType
     required: bool
+
+
+class DevelopmentProjectCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+    target_market: str | None = Field(default=None, max_length=100)
+    target_platform: str | None = Field(default=None, max_length=50)
+    target_cost: Decimal | None = Field(default=None, max_digits=18, decimal_places=4)
+    target_price: Decimal | None = Field(default=None, max_digits=18, decimal_places=4)
+    owner_id: UUID | None = None
+
+
+class DevelopmentProjectUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=200)
+    target_market: str | None = Field(default=None, max_length=100)
+    target_platform: str | None = Field(default=None, max_length=50)
+    target_cost: Decimal | None = Field(default=None, max_digits=18, decimal_places=4)
+    target_price: Decimal | None = Field(default=None, max_digits=18, decimal_places=4)
+    owner_id: UUID | None = None
+
+    @model_validator(mode="after")
+    def _name_not_null(self) -> DevelopmentProjectUpdate:
+        if "name" in self.model_fields_set and self.name is None:
+            raise ValueError("name 不能为空")
+        return self
+
+
+class DevelopmentProjectResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    name: str
+    target_market: str | None
+    target_platform: str | None
+    target_cost: Decimal | None
+    target_price: Decimal | None
+    owner_id: UUID | None
+    status: ProjectStatus
+    created_at: datetime
+    updated_at: datetime | None
+
+
+class DevelopmentProjectListResponse(BaseModel):
+    items: list[DevelopmentProjectResponse]
+    total: int
+    page: int
+    page_size: int
+
+
+class TransitionRequest(BaseModel):
+    action: TransitionAction
+    comment: str | None = Field(default=None, max_length=500)
+    spu_code: str | None = Field(default=None, min_length=1, max_length=100)
+    spu_name: str | None = Field(default=None, min_length=1, max_length=200)
+    sku_codes: list[Annotated[str, Field(min_length=1, max_length=100)]] | None = None
+
+    @model_validator(mode="after")
+    def _convert_requires_product_fields(self) -> TransitionRequest:
+        if self.action == "convert" and (
+            not self.spu_code or not self.spu_name or not self.sku_codes
+        ):
+            raise ValueError("convert 需要 spu_code、spu_name 与至少一个 sku_code")
+        return self
+
+
+class TransitionResponse(DevelopmentProjectResponse):
+    spu_id: UUID | None = None
+    sku_ids: list[UUID] | None = None
+
+
+class ReviewRecordResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    reviewer_id: UUID
+    decision: str
+    comment: str | None
+    created_at: datetime

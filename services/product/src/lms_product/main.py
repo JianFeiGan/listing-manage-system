@@ -9,7 +9,7 @@ from lms_shared.errors import AppError
 from lms_shared.logging import configure_logging
 from lms_shared.observability import setup_observability
 
-from lms_product.api import categories
+from lms_product.api import categories, development
 
 
 @asynccontextmanager
@@ -30,6 +30,7 @@ def create_app() -> FastAPI:
     application = FastAPI(title="lms-product", lifespan=lifespan)
     setup_observability(application, "product")
     application.include_router(categories.router)
+    application.include_router(development.router)
 
     @application.exception_handler(AppError)
     async def _handle_app_error(request: Request, exc: AppError) -> JSONResponse:

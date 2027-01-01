@@ -1,17 +1,27 @@
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
+from decimal import Decimal
+from typing import Any
 from uuid import UUID
 
 from fastapi import Request
 from lms_shared.config import BaseServiceSettings
 from lms_shared.db import create_engine, create_session_factory
-from lms_shared.errors import NotFoundError
-from sqlalchemy import select
+from lms_shared.errors import ConflictError, NotFoundError
+from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from starlette.datastructures import State
 
-from lms_product.models import Attribute, Category
+from lms_product.models import (
+    Attribute,
+    Category,
+    DevelopmentProject,
+    ReviewRecord,
+    Sku,
+    Spu,
+)
 
 
 def _session_factory_for(state: State) -> async_sessionmaker[AsyncSession]:
@@ -110,6 +120,188 @@ async def list_attributes(
             select(Attribute)
             .where(Attribute.tenant_id == tenant_id, Attribute.category_id == category_id)
             .order_by(Attribute.created_at.asc(), Attribute.id.asc())
+        )
+    ).scalars().all()
+    return list(rows)
+
+
+# 产品开发项目状态机：action -> {当前状态: 目标状态}
+_PROJECT_TRANSITIONS: dict[str, dict[str, str]] = {
+    "start": {"draft": "in_progress"},
+    "submit_review": {"in_progress": "review"},
+    "approve": {"review": "approved"},
+    "reject": {"review": "rejected"},
+    "cancel": {"draft": "cancelled", "in_progress": "cancelled", "review": "cancelled"},
+    "convert": {"approved": "converted"},
+}
+
+# 已转化 / 已取消的项目不可再编辑基础字段
+_PROJECT_EDIT_LOCKED_STATUSES = {"converted", "cancelled"}
+
+
+async def create_development_project(
+    session: AsyncSession,
+    *,
+    tenant_id: UUID,
+    name: str,
+    target_market: str | None,
+    target_platform: str | None,
+    target_cost: Decimal | None,
+    target_price: Decimal | None,
+    owner_id: UUID | None,
+) -> DevelopmentProject:
+    project = DevelopmentProject(
+        tenant_id=tenant_id,
+        name=name,
+        target_market=target_market,
+        target_platform=target_platform,
+        target_cost=target_cost,
+        target_price=target_price,
+        owner_id=owner_id,
+    )
+    session.add(project)
+    await session.commit()
+    return project
+
+
+async def list_development_projects(
+    session: AsyncSession,
+    *,
+    tenant_id: UUID,
+    page: int,
+    page_size: int,
+    keyword: str | None = None,
+    status: str | None = None,
+) -> tuple[list[DevelopmentProject], int]:
+    conditions: list[Any] = [DevelopmentProject.tenant_id == tenant_id]
+    if keyword:
+        conditions.append(DevelopmentProject.name.ilike(f"%{keyword}%"))
+    if status:
+        conditions.append(DevelopmentProject.status == status)
+    total = (
+        await session.execute(
+            select(func.count()).select_from(DevelopmentProject).where(*conditions)
+        )
+    ).scalar_one()
+    rows = list(
+        (
+            await session.execute(
+                select(DevelopmentProject)
+                .where(*conditions)
+                .order_by(DevelopmentProject.created_at.desc(), DevelopmentProject.id.desc())
+                .limit(page_size)
+                .offset((page - 1) * page_size)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return rows, int(total)
+
+
+async def get_development_project(
+    session: AsyncSession, *, tenant_id: UUID, project_id: UUID
+) -> DevelopmentProject:
+    project = (
+        await session.execute(
+            select(DevelopmentProject).where(
+                DevelopmentProject.tenant_id == tenant_id,
+                DevelopmentProject.id == project_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if project is None:
+        raise NotFoundError("开发项目不存在")
+    return project
+
+
+async def update_development_project(
+    session: AsyncSession,
+    *,
+    tenant_id: UUID,
+    project_id: UUID,
+    changes: dict[str, Any],
+) -> DevelopmentProject:
+    project = await get_development_project(
+        session, tenant_id=tenant_id, project_id=project_id
+    )
+    if project.status in _PROJECT_EDIT_LOCKED_STATUSES:
+        raise ConflictError(f"项目状态为 {project.status}，不可修改")
+    for field, value in changes.items():
+        setattr(project, field, value)
+    await session.commit()
+    return project
+
+
+async def transition_development_project(
+    session: AsyncSession,
+    *,
+    tenant_id: UUID,
+    project_id: UUID,
+    actor_id: UUID,
+    action: str,
+    comment: str | None,
+    spu_code: str | None,
+    spu_name: str | None,
+    sku_codes: list[str] | None,
+) -> tuple[DevelopmentProject, UUID | None, list[UUID] | None]:
+    """按状态机流转开发项目；convert 时同事务创建 draft SPU 与 SKU。"""
+    project = await get_development_project(
+        session, tenant_id=tenant_id, project_id=project_id
+    )
+    target_status = _PROJECT_TRANSITIONS[action].get(project.status)
+    if target_status is None:
+        raise ConflictError(f"非法状态流转: {project.status} 不能执行 {action}")
+
+    if action in {"approve", "reject"}:
+        session.add(
+            ReviewRecord(
+                tenant_id=tenant_id,
+                project_id=project.id,
+                reviewer_id=actor_id,
+                decision=target_status,
+                comment=comment,
+            )
+        )
+
+    if action == "convert":
+        # API 层 Pydantic 校验保证 convert 必填字段存在，此处仅做类型收窄
+        if not spu_code or not spu_name or not sku_codes:
+            raise ValueError("convert 需要 spu_code、spu_name 与至少一个 sku_code")
+        spu = Spu(tenant_id=tenant_id, code=spu_code, name=spu_name, status="draft")
+        session.add(spu)
+        try:
+            await session.flush()
+            skus = [
+                Sku(tenant_id=tenant_id, spu_id=spu.id, code=code, status="draft")
+                for code in sku_codes
+            ]
+            session.add_all(skus)
+            project.status = target_status
+            await session.commit()
+        except IntegrityError as exc:
+            await session.rollback()
+            raise ConflictError("spu_code 或 sku_code 已存在") from exc
+        return project, spu.id, [sku.id for sku in skus]
+
+    project.status = target_status
+    await session.commit()
+    return project, None, None
+
+
+async def list_review_records(
+    session: AsyncSession, *, tenant_id: UUID, project_id: UUID
+) -> list[ReviewRecord]:
+    # 项目不存在或属于其他租户时返回 404
+    await get_development_project(session, tenant_id=tenant_id, project_id=project_id)
+    rows = (
+        await session.execute(
+            select(ReviewRecord)
+            .where(
+                ReviewRecord.tenant_id == tenant_id,
+                ReviewRecord.project_id == project_id,
+            )
+            .order_by(ReviewRecord.created_at.asc(), ReviewRecord.id.asc())
         )
     ).scalars().all()
     return list(rows)

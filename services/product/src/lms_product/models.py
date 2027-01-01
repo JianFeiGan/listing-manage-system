@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any
 from uuid import UUID, uuid4
@@ -23,6 +23,11 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 SCHEMA = "product"
+
+
+def _utcnow() -> datetime:
+    """UPDATE 时在 Python 侧生成 updated_at，避免数据库侧 onupdate 导致属性过期需再次查询。"""
+    return datetime.now(UTC)
 
 
 class DevelopmentProject(Base):
@@ -52,7 +57,7 @@ class DevelopmentProject(Base):
         DateTime(timezone=True), server_default=func.now()
     )
     updated_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True, onupdate=func.now()
+        DateTime(timezone=True), nullable=True, onupdate=_utcnow
     )
 
 
@@ -232,7 +237,7 @@ class Spu(Base):
         DateTime(timezone=True), server_default=func.now()
     )
     updated_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True, onupdate=func.now()
+        DateTime(timezone=True), nullable=True, onupdate=_utcnow
     )
 
 
@@ -269,7 +274,7 @@ class Sku(Base):
         DateTime(timezone=True), server_default=func.now()
     )
     updated_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True, onupdate=func.now()
+        DateTime(timezone=True), nullable=True, onupdate=_utcnow
     )
 
 
@@ -332,5 +337,5 @@ class ChannelMapping(Base):
         DateTime(timezone=True), server_default=func.now()
     )
     updated_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True, onupdate=func.now()
+        DateTime(timezone=True), nullable=True, onupdate=_utcnow
     )
