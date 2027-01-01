@@ -9,6 +9,8 @@ class GatewaySettings(BaseSettings):
     jwt_secret: str
     jwt_algorithm: str = "HS256"
     identity_url: str = "http://localhost:8001"
+    product_url: str = "http://localhost:8002"
+    platform_url: str = "http://localhost:8003"
     rate_limit_per_minute: int = 100
     redis_url: str = "redis://localhost:6379/0"
 

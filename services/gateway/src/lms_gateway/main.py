@@ -16,6 +16,7 @@ from redis.asyncio import Redis
 
 from lms_gateway.auth import PUBLIC_PATHS, TokenPayload, verify_token
 from lms_gateway.rate_limit import check_rate_limit
+from lms_gateway.routing import resolve_upstream
 from lms_gateway.settings import GatewaySettings, get_settings
 
 # 需剥离的客户端可伪造头：身份头由网关注入，trace 头由网关重写
@@ -178,7 +179,7 @@ def create_app() -> FastAPI:
                 headers={"Retry-After": str(retry_after), "X-Request-Id": request_id},
             )
 
-        target = settings.identity_url.rstrip("/") + path
+        target = resolve_upstream(path, settings).rstrip("/") + path
         if request.url.query:
             target = f"{target}?{request.url.query}"
         headers = _build_upstream_headers(request, payload, request_id, trace_id)
