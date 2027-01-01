@@ -25,7 +25,7 @@
 
 > 💡 **一句话介绍**：listing-manage-system 把跨境电商「产品开发 → 商品管理 → 采购货源 → 库存 → 供应链物流 → 刊登 → 平台账号 → 订单 → 售后 → 财务 → 广告 → AI 中心」的完整经营链路装进一套多租户 SaaS 系统：Amazon / eBay / TikTok Shop / Temu 多平台统一接入，每家公司的定制需求以**插件**方式挂到核心流程的扩展点，而不是改核心代码。
 
-> 🚧 **当前进度**：**M0 工程底座已完成** —— 多租户 RLS、租户 / 登录 / RBAC / 审计、outbox 事件链路、插件运行时 hello-world、可观测性、部署脚手架与 CI 门禁全部落地（130 个 Python 测试 + 17 个前端测试，Python 覆盖率 91.98%）。业务模块按 M1–M8 里程碑推进，目标 V1 全量交付 12 个业务模块 + 多租户 + 插件机制。
+> 🚧 **当前进度**：**M0 工程底座与 M1 商品与平台账号已完成** —— M0 多租户 RLS、租户 / 登录 / RBAC / 审计、outbox 事件链路、插件运行时 hello-world、可观测性、部署脚手架与 CI 门禁全部落地；M1 新增 product（开发项目/任务/样品 → SPU/SKU、类目、渠道映射）与 platform（平台账号 / 店铺 / 加密凭证 / 授权与自动刷新 + Amazon、eBay、TikTok Shop、Temu 4 平台 OAuth 适配器）、共享鉴权 `lms_shared.auth`、gateway 前缀路由与 6 服务迁移部署集成（230 个 Python 测试 + 17 个前端测试，Python 覆盖率 94.71%）。后续按 M2–M8 里程碑推进，目标 V1 全量交付 12 个业务模块 + 多租户 + 插件机制。
 
 ---
 
@@ -173,12 +173,23 @@ pnpm --filter web dev          # 本地开发 http://localhost:5173
 **Docker Compose 全栈脚手架**（本地调试用，非生产）
 
 ```bash
-cp infra/env.example infra/.env           # 填写 POSTGRES_PASSWORD / RABBITMQ_PASSWORD / JWT_SECRET
+cp infra/env.example infra/.env           # 填写 POSTGRES_PASSWORD / RABBITMQ_PASSWORD / JWT_SECRET / CREDENTIAL_ENCRYPTION_KEY
 docker compose -f infra/docker-compose.yml up -d --build
-POSTGRES_PASSWORD=<你设置的口令> bash infra/migrate.sh   # 依次迁移 shared / identity / worker / plugin-runner
+POSTGRES_PASSWORD=<你设置的口令> bash infra/migrate.sh   # 依次迁移 shared / identity / worker / plugin-runner / product / platform
 ```
 
 > 详细说明（必填环境变量、app_user 受限角色、平台管理员创建命令）见 [`infra/docker-compose.yml`](infra/docker-compose.yml) 头部注释。
+
+### 平台 OAuth 配置说明与已知限制（M1）
+
+- **`CREDENTIAL_ENCRYPTION_KEY`**：platform 服务必填，用于店铺凭证加密落库（Fernet key），生成命令见 `infra/env.example`。
+- **`OAUTH_REDIRECT_URI` 与 eBay RuName**：默认值为 `http://localhost/api/v1/oauth/callback`；在 eBay 环境部署时，`OAUTH_REDIRECT_URI` 必须设为 eBay Developer 后台注册的 **RuName**（而非回调 URL 本身）。
+- **Amazon OAuth 回调**：回调会携带 `selling_partner_id` 与 `spapi_oauth_code`（即 LWA authorization code），其中 `spapi_oauth_code` **5 分钟**内有效，需及时换取 token。
+- **已知限制**：
+  - TikTok `service_id` 与 `app_key` 的值是否恒等尚未核实（当前 `authorize_url` 按官方文档传 `service_id=client_id`）。
+  - TikTok HMAC-SHA256 摘要的 hex 编码细节调研文档未逐字摘录，接入真实店铺前需对照官方签名文档复核。
+  - Temu 不签发 refresh token，令牌到期或失效后需卖家重新授权（裁定 M1-10）。
+  - M1 不做跨租户后台定时刷新，仅在业务取 token 时按过期窗口惰性自动刷新（裁定 M1-2）。
 
 ---
 
@@ -190,6 +201,8 @@ POSTGRES_PASSWORD=<你设置的口令> bash infra/migrate.sh   # 依次迁移 sh
 ├── services/
 │   ├── gateway                # 统一入口：JWT 鉴权、租户上下文、路由、限流
 │   ├── identity               # 租户、用户、RBAC、审计
+│   ├── product                # 商品域：开发项目/任务/样品、类目、SPU/SKU、渠道映射
+│   ├── platform               # 平台账号域：平台账号、店铺、授权、凭证与 4 平台 OAuth 适配器
 │   ├── worker                 # 事件消费、重试、死信
 │   └── plugin-runner          # 插件运行时（进程外）
 ├── packages/
@@ -209,7 +222,7 @@ POSTGRES_PASSWORD=<你设置的口令> bash infra/migrate.sh   # 依次迁移 sh
 | 里程碑 | 内容 | 状态 |
 |---|---|---|
 | **M0 工程底座** | monorepo、CI/CD、gateway、identity、shared kernel、outbox/事件、plugin-runner 骨架 + plugin SDK、可观测性、部署脚手架 | ✅ 已完成 |
-| **M1 商品与平台账号** | product（产品开发 + 商品管理）、platform（账号 / 店铺 / 授权 / 适配器 + 4 平台连接器） | ⏳ 下一步 |
+| **M1 商品与平台账号** | product（产品开发 + 商品管理）、platform（账号 / 店铺 / 授权 / 适配器 + 4 平台连接器） | ✅ 已完成 |
 | **M2 供应链** | supply：采购货源 + 库存 + 供应链物流 | ⏳ 计划中 |
 | **M3 刊登** | listing：模板、批量刊登、状态同步、重试 | ⏳ 计划中 |
 | **M4 订单与售后** | trade：订单同步、发货、售后 | ⏳ 计划中 |
@@ -228,6 +241,7 @@ POSTGRES_PASSWORD=<你设置的口令> bash infra/migrate.sh   # 依次迁移 sh
 | [技术架构详细设计](docs/superpowers/specs/2026-12-31-architecture-detailed.md) | C4 视图、核心时序、数据模型、接口契约、事件清单、RLS、插件扩展点契约 |
 | [原型设计](docs/superpowers/specs/2026-12-31-prototype.md) | 信息架构、页面清单、核心流程（附带 [可点击 HTML 原型](docs/superpowers/prototypes/index.html)） |
 | [M0 实施计划](docs/superpowers/plans/2026-12-31-m0-engineering-foundation.md) | M0 工程底座的 13 个 Task 与验证标准 |
+| [M1 实施计划](docs/superpowers/plans/2027-01-01-m1-products-and-platform-accounts.md) | M1 商品与平台账号的 14 个 Task 与验证标准 |
 | [工程规范](docs/standards/README.md) | 编码、测试、Git、API、架构、文档、工作流规范 |
 | [文档索引](docs/README.md) | 全部文档目录 |
 

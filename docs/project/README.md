@@ -14,5 +14,7 @@
 - 架构详细设计：`docs/superpowers/specs/2026-12-31-architecture-detailed.md`
 - 原型设计：`docs/superpowers/specs/2026-12-31-prototype.md`（HTML：`docs/superpowers/prototypes/index.html`）
 - 实施计划：`docs/superpowers/plans/2026-12-31-m0-engineering-foundation.md`
+- M1 实施计划：[2027-01-01-m1-products-and-platform-accounts.md](../superpowers/plans/2027-01-01-m1-products-and-platform-accounts.md)
 - 规范：`docs/standards/README.md`
 - 评审与调研：`docs/project/reviews/`
+- 平台 API 调研：[2027-01-01-platform-api-research.md](reviews/2027-01-01-platform-api-research.md)

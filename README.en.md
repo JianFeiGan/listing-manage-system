@@ -25,7 +25,7 @@
 
 > 💡 **In one sentence**: listing-manage-system puts the whole cross-border e-commerce operating loop — product development → product master data → sourcing & inventory → logistics → listing → platform accounts → orders → after-sales → finance → ads → AI center — into one multi-tenant SaaS system. It connects Amazon / eBay / TikTok Shop / Temu in a unified way, and each company's custom needs plug into versioned extension points instead of forking the core code.
 
-> 🚧 **Status**: **M0 engineering foundation is complete** — multi-tenant RLS, tenant / login / RBAC / audit, outbox event pipeline, plugin-runner hello-world, observability, deployment scaffolding and CI gates are in place (130 Python tests + 17 frontend tests, Python coverage 91.98%). Business modules ship milestone by milestone (M1–M8) toward V1 with all 12 modules + multi-tenancy + plugin mechanism.
+> 🚧 **Status**: **M0 engineering foundation and M1 products & platform accounts are complete** — M0 multi-tenant RLS, tenant / login / RBAC / audit, outbox event pipeline, plugin-runner hello-world, observability, deployment scaffolding and CI gates are in place; M1 adds the product service (development projects/tasks/samples → SPU/SKU, categories, channel mappings), the platform service (accounts / shops / encrypted credentials / authorization & auto-refresh with Amazon, eBay, TikTok Shop and Temu OAuth adapters), shared auth (`lms_shared.auth`), gateway prefix routing and 6-service migration/deployment wiring (230 Python tests + 17 frontend tests, Python coverage 94.71%). Further milestones M2–M8 proceed toward V1 with all 12 modules + multi-tenancy + plugin mechanism.
 
 ---
 
@@ -168,12 +168,23 @@ pnpm --filter web dev          # http://localhost:5173
 **Docker Compose full-stack scaffolding** (local debugging only, not production)
 
 ```bash
-cp infra/env.example infra/.env           # set POSTGRES_PASSWORD / RABBITMQ_PASSWORD / JWT_SECRET
+cp infra/env.example infra/.env           # set POSTGRES_PASSWORD / RABBITMQ_PASSWORD / JWT_SECRET / CREDENTIAL_ENCRYPTION_KEY
 docker compose -f infra/docker-compose.yml up -d --build
-POSTGRES_PASSWORD=<your-password> bash infra/migrate.sh   # migrate shared / identity / worker / plugin-runner
+POSTGRES_PASSWORD=<your-password> bash infra/migrate.sh   # migrate shared / identity / worker / plugin-runner / product / platform
 ```
 
 > See the header comment of [`infra/docker-compose.yml`](infra/docker-compose.yml) for details (required env vars, the restricted `app_user` role, platform-admin bootstrap).
+
+### Platform OAuth Configuration & Known Limitations (M1)
+
+- **`CREDENTIAL_ENCRYPTION_KEY`**: required by the platform service to encrypt shop credentials at rest (Fernet key); see `infra/env.example` for the generation command.
+- **`OAUTH_REDIRECT_URI` and eBay RuName**: defaults to `http://localhost/api/v1/oauth/callback`; for eBay environments, `OAUTH_REDIRECT_URI` must be set to the **RuName** registered in the eBay Developer portal (not the callback URL itself).
+- **Amazon OAuth callback**: carries `selling_partner_id` and `spapi_oauth_code` (the LWA authorization code); `spapi_oauth_code` expires in **5 minutes**, so exchange it promptly.
+- **Known limitations**:
+  - Whether TikTok `service_id` and `app_key` always share the same value is unverified (`authorize_url` currently passes `service_id=client_id` per official docs).
+  - The hex encoding detail of TikTok HMAC-SHA256 digests was not quoted verbatim in the research notes; re-check against official signature docs before production use.
+  - Temu issues no refresh token; sellers must re-authorize when tokens expire or become invalid (ruling M1-10).
+  - M1 does not run cross-tenant background token refresh jobs; tokens refresh lazily on access within the expiry window (ruling M1-2).
 
 ---
 
@@ -185,6 +196,8 @@ POSTGRES_PASSWORD=<your-password> bash infra/migrate.sh   # migrate shared / ide
 ├── services/
 │   ├── gateway                # Edge: JWT auth, tenant context, routing, rate limiting
 │   ├── identity               # Tenants, users, RBAC, audit
+│   ├── product                # Product domain: development projects/tasks/samples, categories, SPU/SKU, channel mappings
+│   ├── platform               # Platform account domain: accounts, shops, authorization, credentials, 4 OAuth adapters
 │   ├── worker                 # Event consumption, retry, dead-letter
 │   └── plugin-runner          # Out-of-process plugin runtime
 ├── packages/
@@ -204,7 +217,7 @@ POSTGRES_PASSWORD=<your-password> bash infra/migrate.sh   # migrate shared / ide
 | Milestone | Scope | Status |
 |---|---|---|
 | **M0 Engineering foundation** | monorepo, CI/CD, gateway, identity, shared kernel, outbox/events, plugin-runner skeleton + plugin SDK, observability, deployment scaffolding | ✅ Done |
-| **M1 Products & platform accounts** | product (development + product management), platform (accounts / shops / authorization / adapters + 4 marketplace connectors) | ⏳ Next |
+| **M1 Products & platform accounts** | product (development + product management), platform (accounts / shops / authorization / adapters + 4 marketplace connectors) | ✅ Done |
 | **M2 Supply chain** | supply: sourcing + inventory + logistics | ⏳ Planned |
 | **M3 Listing** | listing: templates, bulk listing, status sync, retries | ⏳ Planned |
 | **M4 Orders & after-sales** | trade: order sync, shipping, after-sales | ⏳ Planned |
@@ -223,6 +236,7 @@ POSTGRES_PASSWORD=<your-password> bash infra/migrate.sh   # migrate shared / ide
 | [Detailed architecture (中文)](docs/superpowers/specs/2026-12-31-architecture-detailed.md) | C4 views, sequences, data model, API contracts, event catalog, RLS, plugin contracts |
 | [Prototype (中文)](docs/superpowers/specs/2026-12-31-prototype.md) | Information architecture, page list, key flows (+ [clickable HTML prototype](docs/superpowers/prototypes/index.html)) |
 | [M0 implementation plan (中文)](docs/superpowers/plans/2026-12-31-m0-engineering-foundation.md) | The 13 tasks of M0 and their verification criteria |
+| [M1 implementation plan (中文)](docs/superpowers/plans/2027-01-01-m1-products-and-platform-accounts.md) | The 14 tasks of M1 (products and platform accounts) and their verification criteria |
 | [Engineering standards (中文)](docs/standards/README.md) | Coding, testing, git, API, architecture, docs and workflow rules |
 | [Docs index (中文)](docs/README.md) | Full documentation map |
 

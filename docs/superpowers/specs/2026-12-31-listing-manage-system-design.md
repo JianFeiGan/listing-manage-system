@@ -621,5 +621,6 @@ builder check 提出的 9 个问题。第 4 条的租户开通方式已由用户
 | 2026-12-31 | 部署改 nginx + 服务进程，去 K8s / 服务编排 / 容灾 | 用户裁定（0e9e316） |
 | 2026-12-31 | 目标客户：小公司（10–100 人）· 商品 10 万 SKU 等级 | 用户确认（5589121） |
 | 2026-12-31 | 技术方案评审补丁（权限 claim 等，见架构详细设计） | ganjianfei 评审（3085021） |
+| 2027-01-01 | M1 商品与平台账号里程碑交付（product / platform 服务、gateway 前缀路由、`lms_shared.auth`、部署集成与平台 API 调研记录） | M1 实施计划 Task 1–14 |
 
 详细设计：`2026-12-31-architecture-detailed.md` · `2026-12-31-prototype.md` · `docs/superpowers/prototypes/index.html`
