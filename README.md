@@ -25,7 +25,7 @@
 
 > 💡 **一句话介绍**：listing-manage-system 把跨境电商「产品开发 → 商品管理 → 采购货源 → 库存 → 供应链物流 → 刊登 → 平台账号 → 订单 → 售后 → 财务 → 广告 → AI 中心」的完整经营链路装进一套多租户 SaaS 系统：Amazon / eBay / TikTok Shop / Temu 多平台统一接入，每家公司的定制需求以**插件**方式挂到核心流程的扩展点，而不是改核心代码。
 
-> 🚧 **当前进度**：**M0 工程底座与 M1 商品与平台账号已完成** —— M0 多租户 RLS、租户 / 登录 / RBAC / 审计、outbox 事件链路、插件运行时 hello-world、可观测性、部署脚手架与 CI 门禁全部落地；M1 新增 product（开发项目/任务/样品 → SPU/SKU、类目、渠道映射）与 platform（平台账号 / 店铺 / 加密凭证 / 授权与自动刷新 + Amazon、eBay、TikTok Shop、Temu 4 平台 OAuth 适配器）、共享鉴权 `lms_shared.auth`、gateway 前缀路由与 6 服务迁移部署集成（230 个 Python 测试 + 17 个前端测试，Python 覆盖率 94.71%）。后续按 M2–M8 里程碑推进，目标 V1 全量交付 12 个业务模块 + 多租户 + 插件机制。
+> 🚧 **当前进度**：**M0 工程底座与 M1 商品与平台账号已完成** —— M0 多租户 RLS、租户 / 登录 / RBAC / 审计、outbox 事件链路、插件运行时 hello-world、可观测性、部署脚手架与 CI 门禁全部落地；M1 新增 product（开发项目/任务/样品 → SPU/SKU、类目、渠道映射）与 platform（平台账号 / 店铺 / 加密凭证 / 授权与自动刷新 + Amazon、eBay、TikTok Shop、Temu 4 平台 OAuth 适配器）、共享鉴权 `lms_shared.auth`、gateway 前缀路由与 6 服务迁移部署集成（233 个 Python 测试 + 17 个前端测试，Python 覆盖率 94.72%）。后续按 M2–M8 里程碑推进，目标 V1 全量交付 12 个业务模块 + 多租户 + 插件机制。
 
 ---
 

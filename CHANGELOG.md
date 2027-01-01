@@ -9,7 +9,7 @@ M1 商品与平台账号（V1 的第二个里程碑）。
 ### Added
 
 - **product 服务（`services/product`，包 `lms_product`）**：类目与类目属性、产品开发项目（状态机与评审记录）/ 开发任务 / 样品、开发项目转 SPU/SKU、SPU/SKU/图片与渠道映射管理；PostgreSQL RLS（schema `product`，迁移 `0001_product_init`）
-- **platform 服务（`services/platform`，包 `lms_platform`）**：平台账号、店铺、加密凭证（`CREDENTIAL_ENCRYPTION_KEY` / Fernet）管理；Amazon SP-API / eBay / TikTok Shop / Temu 四个 `PlatformAdapter` OAuth 连接器；店铺授权 URL / 回调换 token、取 token 时自动刷新、刷新失败置 `invalid` 并记录 `last_error`、上游失败返回 502 `UPSTREAM_ERROR`；限流配额表 `rate_limit_quota`；PostgreSQL RLS（schema `platform`，迁移 `0001_platform_init`）
+- **platform 服务（`services/platform`，包 `lms_platform`）**：平台账号、店铺、加密凭证（`CREDENTIAL_ENCRYPTION_KEY` / Fernet）管理；Amazon SP-API / eBay / TikTok Shop / Temu 四个 `PlatformAdapter` OAuth 连接器；店铺授权 URL / 回调换 token、取 token 时自动刷新、刷新失败置 `invalid` 并记录 `last_error`、上游失败返回 502 `UPSTREAM_ERROR`；OAuth 回调配置按平台区分：`OAUTH_REDIRECT_URI` 默认 `http://localhost/api/v1/oauth/callback`（供 Amazon / Temu），eBay RuName 通过 `EBAY_OAUTH_REDIRECT_URI` 单独配置、未设或空串时回退 `OAUTH_REDIRECT_URI`；限流配额表 `rate_limit_quota`；PostgreSQL RLS（schema `platform`，迁移 `0001_platform_init`）
 - **gateway 按前缀路由**：新增 `routing.py` 与 `product_url` / `platform_url` 配置，`/api/v1` 下商品与平台账号相关前缀按路径段转发至 product / platform 服务，其余仍转发 identity
 - **共享鉴权 `lms_shared.auth`**：`CurrentUser` / `get_current_user` / `require_permission` 依赖注入与本地 JWT 权限校验，供各业务服务统一复用；identity 补齐 M1 业务权限点（迁移 `0002_m1_permissions`）
 - **部署集成**：product / platform 服务 Dockerfile（`uv sync --frozen --no-dev --all-packages`），docker compose 新增 `product` / `platform` 服务及 gateway `PRODUCT_URL` / `PLATFORM_URL` 与依赖，`migrate.sh` 扩展为 6 个迁移顺序执行，`env.example` 增加 `CREDENTIAL_ENCRYPTION_KEY`，契约测试覆盖部署与共享库 6 迁移授权
