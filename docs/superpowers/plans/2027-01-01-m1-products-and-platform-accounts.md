@@ -501,7 +501,7 @@ async def test_development_project_is_tenant_isolated(client, make_auth) -> None
 - 迁移末尾 DO 块授权同 Task 3（schema `platform`）。
 - `tests/conftest.py` 照 Task 3，额外 setenv `CREDENTIAL_ENCRYPTION_KEY`（测试用 `Fernet.generate_key().decode()` 固定值即可）。
 
-- [ ] **Step 1: 写失败测试** `services/platform/tests/test_platform_migrations.py`：`test_migration_creates_platform_tables_with_forced_rls`（表集合 `platform_account, shop, credential, authorization, rate_limit_quota`、relrowsecurity+relforcerowsecurity 全 True、policy qual 含 `app.tenant_id` + `NULLIF`）。
+- [ ] **Step 1: 写失败测试** `services/platform/tests/test_platform_migrations.py`：`test_migration_creates_platform_tables_with_forced_rls`（表集合 `{"platform_account", "shop", "credential", "authorization", "rate_limit_quota"}`、relrowsecurity+relforcerowsecurity 全 True、policy qual 含 `app.tenant_id` + `NULLIF`）。
 - [ ] **Step 2: 运行确认失败**：`uv run pytest services/platform/tests -q --no-cov` → Expected: FAIL
 - [ ] **Step 3: 实现**。
 - [ ] **Step 4: 运行**：`uv sync --all-packages` → `uv run pytest services/platform/tests -q --no-cov` PASS；全量 `uv run pytest -q`、ruff、mypy PASS；Expected: PASS。
