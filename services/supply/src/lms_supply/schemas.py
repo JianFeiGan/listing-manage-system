@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Literal
+from decimal import Decimal
+from typing import Any, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -9,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 WarehouseType = Literal["self", "platform", "third_party"]
 WarehouseStatus = Literal["active", "disabled"]
 AdjustmentChangeType = Literal["inbound", "outbound", "manual_adjust"]
+SupplierStatus = Literal["active", "disabled"]
 
 
 class WarehouseCreate(BaseModel):
@@ -104,6 +106,86 @@ class InventoryLedgerResponse(BaseModel):
 
 class InventoryLedgerListResponse(BaseModel):
     items: list[InventoryLedgerResponse]
+    total: int
+    page: int
+    page_size: int
+
+
+class SupplierCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+    contact: dict[str, Any] = Field(default_factory=dict)
+    qualifications: dict[str, Any] = Field(default_factory=dict)
+    rating: Decimal = Field(default=Decimal("0"), ge=0, le=5)
+    status: SupplierStatus = "active"
+
+
+class SupplierUpdate(BaseModel):
+    name: str | None = Field(default=None, max_length=200)
+    contact: dict[str, Any] | None = None
+    qualifications: dict[str, Any] | None = None
+    rating: Decimal | None = Field(default=None, ge=0, le=5)
+    status: SupplierStatus | None = None
+
+    @model_validator(mode="after")
+    def _reject_blank_name(self) -> SupplierUpdate:
+        """显式传 name: null 或 "" 拒绝，避免把供应商名称清空。"""
+        if "name" in self.model_fields_set and (self.name is None or self.name == ""):
+            raise ValueError("name 不能为空")
+        return self
+
+
+class SupplierResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    name: str
+    contact: dict[str, Any]
+    qualifications: dict[str, Any]
+    rating: Decimal
+    status: SupplierStatus
+    created_at: datetime
+    updated_at: datetime | None
+
+
+class SupplierListResponse(BaseModel):
+    items: list[SupplierResponse]
+    total: int
+    page: int
+    page_size: int
+
+
+class SourcingOfferCreate(BaseModel):
+    supplier_id: UUID
+    sku_id: UUID
+    price: Decimal = Field(ge=0)
+    currency: str = Field(min_length=3, max_length=3)
+    moq: int = Field(default=1, ge=1)
+    lead_time_days: int = Field(default=0, ge=0)
+
+
+class SourcingOfferUpdate(BaseModel):
+    price: Decimal | None = Field(default=None, ge=0)
+    currency: str | None = Field(default=None, min_length=3, max_length=3)
+    moq: int | None = Field(default=None, ge=1)
+    lead_time_days: int | None = Field(default=None, ge=0)
+
+
+class SourcingOfferResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    supplier_id: UUID
+    sku_id: UUID
+    price: Decimal
+    currency: str
+    moq: int
+    lead_time_days: int
+    created_at: datetime
+    updated_at: datetime | None
+
+
+class SourcingOfferListResponse(BaseModel):
+    items: list[SourcingOfferResponse]
     total: int
     page: int
     page_size: int
