@@ -1,16 +1,19 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import subprocess
 import sys
 from collections.abc import AsyncIterator, Callable, Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from uuid import UUID, uuid4
+from uuid import NAMESPACE_DNS, UUID, uuid4, uuid5
 
+import httpx
 import jwt
 import pytest
+import respx
 from httpx import ASGITransport, AsyncClient
 from lms_shared.config import BaseServiceSettings
 from sqlalchemy import text
@@ -185,3 +188,55 @@ def make_auth(migrated_db: str) -> Callable[..., dict[str, str]]:
         return {"Authorization": f"Bearer {token}"}
 
     return _factory
+
+
+class SkuResolveMock:
+    """product 内部 SKU 解析接口的 mock 状态：测试可登记预设映射与缺失集合。"""
+
+    def __init__(self) -> None:
+        self.code_map: dict[str, UUID | str] = {}
+        self.missing_codes: set[str] = set()
+        self.missing_ids: set[str] = set()
+        self.calls: int = 0
+
+
+@pytest.fixture
+def mock_sku_resolve(migrated_db: str) -> Iterator[SkuResolveMock]:
+    """拦截 supply → product 的 POST /internal/skus/resolve。
+
+    默认行为：codes 映射为 uuid5(NAMESPACE_DNS, f"{tenant_id}:{code}")（可用 code_map 覆盖），
+    ids 视为全部存在；把 code / id 加入 missing_codes / missing_ids 即返回为缺失。
+    """
+    state = SkuResolveMock()
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        state.calls += 1
+        body = json.loads(request.content or b"{}")
+        tenant_id = request.headers.get("X-Tenant-Id", "")
+        items: list[dict[str, str]] = []
+        missing_codes: list[str] = []
+        missing_ids: list[str] = []
+        for code in body.get("codes") or []:
+            if code in state.missing_codes:
+                missing_codes.append(code)
+                continue
+            preset = state.code_map.get(code)
+            sku_id = (
+                str(preset)
+                if preset is not None
+                else str(uuid5(NAMESPACE_DNS, f"{tenant_id}:{code}"))
+            )
+            items.append({"id": sku_id, "code": code, "status": "active"})
+        for item_id in body.get("ids") or []:
+            if str(item_id) in state.missing_ids:
+                missing_ids.append(str(item_id))
+                continue
+            items.append({"id": str(item_id), "code": f"SKU-{item_id}", "status": "active"})
+        return httpx.Response(
+            200,
+            json={"items": items, "missing_codes": missing_codes, "missing_ids": missing_ids},
+        )
+
+    with respx.mock(assert_all_called=False) as mock:
+        mock.post("http://product.test/internal/skus/resolve").mock(side_effect=_handler)
+        yield state
