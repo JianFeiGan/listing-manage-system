@@ -472,3 +472,29 @@ async def test_inventory_tools_write_permission_403(
     assert warnings.status_code == 200
     reconciliations = await client.get("/api/v1/inventory-reconciliations", headers=read_auth)
     assert reconciliations.status_code == 200
+
+
+async def test_opening_import_accepts_over_500_distinct_skus(
+    client: AsyncClient, make_auth: Any, mock_sku_resolve: Any
+) -> None:
+    """期初导入 501 个 distinct SKU：分两次解析（每批 ≤500）整单成功。"""
+    tenant_id = uuid4()
+    auth = make_auth(tenant_id)
+    await _make_warehouse(client, auth, "大批量期初仓")
+    rows = [
+        {"warehouse_name": "大批量期初仓", "sku_code": f"SKU-{i:04d}", "qty": 1}
+        for i in range(501)
+    ]
+
+    resp = await client.post(
+        "/api/v1/inventory-opening-imports",
+        json={"import_key": "opening-501", "rows": rows},
+        headers=auth,
+    )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["total"] == 501
+    assert body["succeeded"] == 501
+    assert body["failed"] == 0
+    assert mock_sku_resolve.calls == 2
+    assert mock_sku_resolve.batch_sizes == [500, 1]

@@ -250,7 +250,7 @@ class PurchaseOrderReceiveLine(BaseModel):
 
 class PurchaseOrderTransitionRequest(BaseModel):
     action: Literal["submit", "approve", "reject", "order", "cancel", "close", "receive"]
-    comment: str | None = None
+    comment: str | None = Field(default=None, max_length=500)
     warehouse_id: UUID | None = None
     lines: list[PurchaseOrderReceiveLine] | None = Field(default=None, min_length=1)
 

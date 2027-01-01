@@ -539,6 +539,48 @@ async def test_resolve_skus_and_ensure_ids_raise_not_found_when_missing(
         await ensure_sku_ids_exist([sku_id, UUID(missing_id)], tenant_id=tenant_id)
 
 
+async def test_resolve_skus_batch_chunks_over_500_codes(mock_sku_resolve: Any) -> None:
+    """501 个 distinct code 分为两次串行解析（每批 ≤500）并合并结果。"""
+    from lms_supply.clients import resolve_skus_batch
+
+    tenant_id = uuid4()
+    codes = [f"SKU-{i:04d}" for i in range(501)]
+    found, missing = await resolve_skus_batch(codes, tenant_id=tenant_id)
+    assert mock_sku_resolve.calls == 2
+    assert mock_sku_resolve.batch_sizes == [500, 1]
+    assert len(found) == 501
+    assert set(found) == set(codes)
+    assert found["SKU-0500"] == uuid5(NAMESPACE_DNS, f"{tenant_id}:SKU-0500")
+    assert missing == []
+
+    # 第二批出现缺失 code：missing_codes 跨批次合并返回，不抛错
+    mock_sku_resolve.batch_sizes.clear()
+    mock_sku_resolve.missing_codes.add("SKU-0500")
+    found, missing = await resolve_skus_batch(codes, tenant_id=tenant_id)
+    assert mock_sku_resolve.batch_sizes == [500, 1]
+    assert len(found) == 500
+    assert missing == ["SKU-0500"]
+
+
+async def test_ensure_sku_ids_exist_chunks_over_500_ids(mock_sku_resolve: Any) -> None:
+    """501 个 id 分为两次串行校验（每批 ≤500）；第二批缺失仍抛 404。"""
+    from lms_supply.clients import ensure_sku_ids_exist
+
+    tenant_id = uuid4()
+    sku_ids = [uuid4() for _ in range(501)]
+    await ensure_sku_ids_exist(sku_ids, tenant_id=tenant_id)
+    assert mock_sku_resolve.calls == 2
+    assert mock_sku_resolve.batch_sizes == [500, 1]
+
+    missing_id = str(sku_ids[500])
+    mock_sku_resolve.missing_ids.add(missing_id)
+    mock_sku_resolve.batch_sizes.clear()
+    with pytest.raises(NotFoundError, match=f"SKU 不存在: {missing_id}"):
+        await ensure_sku_ids_exist(sku_ids, tenant_id=tenant_id)
+    assert mock_sku_resolve.calls == 4
+    assert mock_sku_resolve.batch_sizes == [500, 1]
+
+
 async def test_clients_send_internal_token_and_map_upstream_errors(
     migrated_db: str,
 ) -> None:

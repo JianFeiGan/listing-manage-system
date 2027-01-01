@@ -198,6 +198,7 @@ class SkuResolveMock:
         self.missing_codes: set[str] = set()
         self.missing_ids: set[str] = set()
         self.calls: int = 0
+        self.batch_sizes: list[int] = []
 
 
 @pytest.fixture
@@ -213,10 +214,19 @@ def mock_sku_resolve(migrated_db: str) -> Iterator[SkuResolveMock]:
         state.calls += 1
         body = json.loads(request.content or b"{}")
         tenant_id = request.headers.get("X-Tenant-Id", "")
+        codes = body.get("codes") or []
+        ids = body.get("ids") or []
+        state.batch_sizes.append(len(codes) + len(ids))
+        # 模拟 product SkuResolveRequest 单次最多 500 个 SKU 的上限
+        if len(codes) > 500 or len(ids) > 500:
+            return httpx.Response(
+                422,
+                json={"code": "VALIDATION_ERROR", "message": "单次最多解析 500 个 SKU"},
+            )
         items: list[dict[str, str]] = []
         missing_codes: list[str] = []
         missing_ids: list[str] = []
-        for code in body.get("codes") or []:
+        for code in codes:
             if code in state.missing_codes:
                 missing_codes.append(code)
                 continue
@@ -227,7 +237,7 @@ def mock_sku_resolve(migrated_db: str) -> Iterator[SkuResolveMock]:
                 else str(uuid5(NAMESPACE_DNS, f"{tenant_id}:{code}"))
             )
             items.append({"id": sku_id, "code": code, "status": "active"})
-        for item_id in body.get("ids") or []:
+        for item_id in ids:
             if str(item_id) in state.missing_ids:
                 missing_ids.append(str(item_id))
                 continue

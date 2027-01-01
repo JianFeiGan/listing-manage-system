@@ -614,3 +614,28 @@ async def test_purchase_order_currency_must_be_three_chars_422(
 
     listed = await client.get("/api/v1/purchase-orders", headers=auth)
     assert listed.json()["total"] == 0
+
+
+async def test_purchase_order_transition_comment_exceeds_500_422(
+    client: AsyncClient, make_auth: Any, mock_sku_resolve: Any
+) -> None:
+    """审批意见超过 varchar(500)：approve 与 reject 均 422，且不落库状态或审批记录。"""
+    tenant_id = uuid4()
+    auth = make_auth(tenant_id)
+    supplier = await _make_supplier(client, auth)
+    sku = str(uuid4())
+    po = await _create_po(
+        client, auth, supplier["id"], [{"sku_id": sku, "qty": 1, "price": "1.00"}]
+    )
+    po_id = po["id"]
+    assert (await _transition(client, auth, po_id, "submit")).status_code == 200
+
+    too_long = "意" * 501
+    for action in ("approve", "reject"):
+        resp = await _transition(client, auth, po_id, action, comment=too_long)
+        assert resp.status_code == 422, (action, resp.text)
+
+    detail = await client.get(f"/api/v1/purchase-orders/{po_id}", headers=auth)
+    assert detail.json()["status"] == "pending_approval"
+    approvals = await client.get(f"/api/v1/purchase-orders/{po_id}/approvals", headers=auth)
+    assert approvals.json() == []
