@@ -4,11 +4,15 @@ import asyncio
 import os
 import subprocess
 import sys
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Callable, Iterator
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from uuid import UUID, uuid4
 
+import jwt
 import pytest
 from httpx import ASGITransport, AsyncClient
+from lms_shared.config import BaseServiceSettings
 from sqlalchemy import text
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import (
@@ -22,6 +26,11 @@ from testcontainers.community.postgres import PostgresContainer
 PRODUCT_DIR = Path(__file__).resolve().parents[1]
 APP_DB_USER = "app_user"
 APP_DB_PASSWORD = "product_app_password"
+
+# pytest 默认 prepend 导入模式下，本目录的 test_migrations 与根 tests/contract/test_migrations.py
+# 同名会触发 ImportPathMismatchError；收集 product 测试前清掉已缓存的其他同名模块，
+# 根测试已收集的模块对象不受影响（testpaths 顺序保证根测试先收集）。
+sys.modules.pop("test_migrations", None)
 
 # 清理时按依赖逆序排列的全部 product 业务表
 PRODUCT_TABLES_SQL = (
@@ -63,7 +72,7 @@ def migrated_db(pg_url: str) -> Iterator[str]:
         "DATABASE_URL": pg_url,
         "REDIS_URL": "redis://localhost:6379/0",
         "RABBITMQ_URL": "amqp://guest:guest@localhost:5672/",
-        "JWT_SECRET": "product-test-jwt-secret",
+        "JWT_SECRET": "product-test-jwt-secret-0123456789abcdef",
     }
     previous = {key: os.environ.get(key) for key in env}
     os.environ.update(env)
@@ -127,3 +136,32 @@ async def client(migrated_db: str) -> AsyncIterator[AsyncClient]:
         await engine.dispose()
     app.state.engine = None
     app.state.session_factory = None
+
+
+def _encode_access_token(*, tenant_id: UUID, permissions: tuple[str, ...]) -> str:
+    """本地签发访问令牌（与 identity 签发格式一致），不调用 identity 服务。"""
+    settings = BaseServiceSettings()  # type: ignore[call-arg]
+    now = datetime.now(UTC)
+    claims = {
+        "sub": str(uuid4()),
+        "tenant_id": str(tenant_id),
+        "type": "access",
+        "permissions": list(permissions),
+        "iat": now,
+        "exp": now + timedelta(minutes=settings.access_token_ttl_minutes),
+    }
+    return jwt.encode(claims, settings.jwt_secret, algorithm=settings.jwt_algorithm)
+
+
+@pytest.fixture
+def make_auth(migrated_db: str) -> Callable[..., dict[str, str]]:
+    """生成指定租户与权限的 Authorization 请求头。"""
+
+    def _factory(
+        tenant_id: UUID,
+        permissions: tuple[str, ...] = ("product:read", "product:write"),
+    ) -> dict[str, str]:
+        token = _encode_access_token(tenant_id=tenant_id, permissions=permissions)
+        return {"Authorization": f"Bearer {token}"}
+
+    return _factory
