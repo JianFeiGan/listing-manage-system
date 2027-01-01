@@ -118,10 +118,16 @@ class TemuAdapter:
             retryable=False,
         )
 
-    async def fetch_shop(self, *, access_token: str) -> ShopIdentity:
+    async def fetch_shop(
+        self,
+        *,
+        access_token: str,
+        credentials: PlatformCredentials | None = None,
+        external_id: str | None = None,
+    ) -> ShopIdentity:
         # 调研 §4.3 / §4.6 #1：bg.open.accesstoken.info.get 仅接口名已核实，
-        # 店铺名称/国家等响应字段未核实，且 fetch_shop 未传 app_secret 无法生成 MD5 sign，
-        # 故按裁定 8 抛 SHOP_INFO_UNVERIFIED。
+        # 店铺名称/国家等响应字段未核实，故按裁定 8 抛 SHOP_INFO_UNVERIFIED；
+        # 裁定 M1-16：签名同步扩参，credentials / external_id 忽略。
         raise PlatformError(
             code="SHOP_INFO_UNVERIFIED",
             message="该平台店铺信息接口未核实",

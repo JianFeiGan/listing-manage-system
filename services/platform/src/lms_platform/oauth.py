@@ -111,9 +111,14 @@ async def complete_authorization(
         session, tenant_id=tenant_id, shop_id=shop_id
     )
     settings = _settings()
-    token = await adapter.exchange_code(
-        code=code, redirect_uri=settings.oauth_redirect_uri, credentials=credentials
-    )
+    try:
+        token = await adapter.exchange_code(
+            code=code, redirect_uri=settings.oauth_redirect_uri, credentials=credentials
+        )
+    except PlatformError as exc:
+        # 裁定 M1-16：换 token 失败显形为 502，不泄露平台原始响应；尚未首次 commit，回滚会话
+        await session.rollback()
+        raise UpstreamError("平台授权码换取 token 失败") from exc
 
     cipher = get_cipher()
     auth = await service.get_authorization(

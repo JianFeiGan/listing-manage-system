@@ -110,8 +110,15 @@ class EbayAdapter:
         )
         return _parse_ebay_token(data, self.platform)
 
-    async def fetch_shop(self, *, access_token: str) -> ShopIdentity:
+    async def fetch_shop(
+        self,
+        *,
+        access_token: str,
+        credentials: PlatformCredentials | None = None,
+        external_id: str | None = None,
+    ) -> ShopIdentity:
         # 调研 §2.3.2：Identity API getUser（字段受 scope 控制）
+        # 裁定 M1-16：eBay 账号身份取自已核实的 getUser 响应，credentials / external_id 忽略。
         data = await request_json(
             platform=self.platform,
             method="GET",

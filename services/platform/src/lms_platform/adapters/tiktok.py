@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import hashlib
+import hmac
+import time
 from typing import Any
 from urllib.parse import urlencode
 
@@ -19,7 +22,8 @@ _AUTHORIZE_URL = "https://services.tiktokshop.com/open/authorize"
 _TOKEN_GET_URL = "https://auth.tiktok-shops.com/api/v2/token/get"
 _TOKEN_REFRESH_URL = "https://auth.tiktok-shops.com/api/v2/token/refresh"
 # 调研 §3.2 基础域名 + §3.3 Get Authorized Shops
-_SHOPS_URL = "https://open-api.tiktokglobalshop.com/authorization/202309/shops"
+_SHOPS_PATH = "/authorization/202309/shops"
+_SHOPS_URL = f"https://open-api.tiktokglobalshop.com{_SHOPS_PATH}"
 
 
 def _unwrap_data(payload: dict[str, Any], platform: str) -> dict[str, Any]:
@@ -60,6 +64,21 @@ def _parse_tt_token(raw: dict[str, Any], platform: str) -> OAuthToken:
     )
 
 
+def _shops_query_sign(*, client_id: str, client_secret: str, timestamp: str) -> str:
+    """调研 §3.2 R1099 / 裁定 M1-16：HMAC-SHA256 签名（GET 无 body，公共参数 app_key/timestamp）。
+
+    待签串 = app_secret + path + 按 key 升序拼接的 key+value（不含 sign/access_token）+ app_secret；
+    hexdigest 的 hex 编码格式调研未逐字摘录（按通行小写 hex 实现）。
+    """
+    message = (
+        client_secret
+        + _SHOPS_PATH
+        + f"app_key{client_id}timestamp{timestamp}"
+        + client_secret
+    )
+    return hmac.new(client_secret.encode(), message.encode(), hashlib.sha256).hexdigest()
+
+
 class TikTokShopAdapter:
     """TikTok Shop Open Platform OAuth 适配器（credentials.client_id 对应 app_key）。"""
 
@@ -74,10 +93,10 @@ class TikTokShopAdapter:
     def authorize_url(
         self, *, state: str, redirect_uri: str, credentials: PlatformCredentials
     ) -> str:
-        # 调研未核实说明（§3.2）：Seller 入口文档示例 query 参数名为 service_id，
-        # 而 token 接口使用 app_key（即 credentials.client_id）；卖家入口透传 app_key + state
-        # 属于调研未核实参数变体（redirect_uri 在 Partner Center 预先配置，非 query 参数）。
-        query = urlencode({"app_key": credentials.client_id, "state": state})
+        # 裁定 M1-16 / 调研 §3.2 R1088：Seller/Partner 授权入口已核实参数名为 service_id，
+        # 不是 app_key（service_id 与 app_key 值是否恒等调研未核实）；
+        # redirect_uri 在 Partner Center 预先配置，不进入 query。
+        query = urlencode({"service_id": credentials.client_id, "state": state})
         return f"{_AUTHORIZE_URL}?{query}"
 
     async def exchange_code(
@@ -114,14 +133,37 @@ class TikTokShopAdapter:
         )
         return _parse_tt_token(raw, self.platform)
 
-    async def fetch_shop(self, *, access_token: str) -> ShopIdentity:
+    async def fetch_shop(
+        self,
+        *,
+        access_token: str,
+        credentials: PlatformCredentials | None = None,
+        external_id: str | None = None,
+    ) -> ShopIdentity:
         # 调研 §3.3：Get Authorized Shops（GET /authorization/202309/shops）已核实。
-        # 限制说明：Protocol 的 fetch_shop 只传 access_token，拿不到 app_key/app_secret，
-        # 无法计算 §3.2 要求的 sign 与公共 query 参数（缺签名调用行为调研未核实）。
+        # 裁定 M1-16：缺签名凭据时不发请求；有凭据时按 §3.2 R1099 带 app_key/timestamp/sign。
+        # external_id 对 TikTok 不适用（店铺 id 取自接口响应），忽略。
+        if credentials is None:
+            raise PlatformError(
+                code="MISSING_CREDENTIALS",
+                message="TikTok Shop 店铺查询需要签名凭据",
+                retryable=False,
+            )
+        timestamp = str(int(time.time()))
+        sign = _shops_query_sign(
+            client_id=credentials.client_id,
+            client_secret=credentials.client_secret,
+            timestamp=timestamp,
+        )
         raw = await request_json(
             platform=self.platform,
             method="GET",
             url=_SHOPS_URL,
+            params={
+                "app_key": credentials.client_id,
+                "timestamp": timestamp,
+                "sign": sign,
+            },
             headers={"x-tts-access-token": access_token, "content-type": "application/json"},
         )
         data = _unwrap_data(raw, self.platform)

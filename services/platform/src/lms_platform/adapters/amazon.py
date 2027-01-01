@@ -89,9 +89,16 @@ class AmazonAdapter:
         )
         return _parse_lwa_token(data, self.platform)
 
-    async def fetch_shop(self, *, access_token: str) -> ShopIdentity:
+    async def fetch_shop(
+        self,
+        *,
+        access_token: str,
+        credentials: PlatformCredentials | None = None,
+        external_id: str | None = None,
+    ) -> ShopIdentity:
         # 调研 §1.3：GET /sellers/v1/marketplaceParticipations（店铺/账号身份已核实接口）
-        # 注意：sellerId（selling_partner_id）来自 OAuth 回调，不在本接口响应中。
+        # 裁定 M1-16：external_id 传入 OAuth 回调的 selling_partner_id（调研 R143/R230）时优先使用；
+        # 未传时回退为首个 marketplace id（本接口响应不含 selling_partner_id）。credentials 忽略。
         data = await request_json(
             platform=self.platform,
             method="GET",
@@ -124,7 +131,7 @@ class AmazonAdapter:
                 retryable=False,
             )
         return ShopIdentity(
-            external_id=mkt_id,
+            external_id=external_id or mkt_id,
             name=name or mkt_id,
             country=country if isinstance(country, str) and country else None,
             marketplace=mkt_id,

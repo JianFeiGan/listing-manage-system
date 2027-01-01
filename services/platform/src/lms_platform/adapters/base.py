@@ -81,7 +81,13 @@ class PlatformAdapter(Protocol):
         self, *, refresh_token: str, credentials: PlatformCredentials
     ) -> OAuthToken: ...
 
-    async def fetch_shop(self, *, access_token: str) -> ShopIdentity: ...
+    async def fetch_shop(
+        self,
+        *,
+        access_token: str,
+        credentials: PlatformCredentials | None = None,
+        external_id: str | None = None,
+    ) -> ShopIdentity: ...
 
 
 def _raw_dict(resp: httpx.Response) -> dict[str, Any] | None:

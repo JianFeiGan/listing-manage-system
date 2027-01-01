@@ -165,8 +165,8 @@ async def test_complete_authorization_stores_encrypted_tokens(
     r_url = await client.get(f"/api/v1/shops/{shop_id}/authorize-url", headers=h)
     state = r_url.json()["state"]
 
-    access_token = "{{SECRET_himrmuey}}"
-    refresh_token = "{{SECRET_lgh5anvb}}"
+    access_token = "amz-access-plain-1"
+    refresh_token = "amz-refresh-plain-1"
     with respx.mock() as router:
         router.post("https://api.amazon.com/auth/o2/token").mock(
             return_value=Response(
@@ -604,3 +604,52 @@ async def test_refresh_shop_without_authorization_409(
     r = await client.post(f"/api/v1/shops/{shop['id']}/authorize/refresh", headers=h)
     assert r.status_code == 409
     assert r.json()["code"] == "CONFLICT"
+
+
+async def test_complete_authorization_exchange_failure_returns_502_upstream_error(
+    client: AsyncClient,
+    make_auth: AuthFactory,
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    tid = uuid4()
+    client_secret = "exchange-fail-client-secret-001"
+    shop, h = await _setup_shop(client, make_auth, tid, client_secret=client_secret)
+    shop_id = shop["id"]
+
+    r_url = await client.get(f"/api/v1/shops/{shop_id}/authorize-url", headers=h)
+    assert r_url.status_code == 200
+    state = r_url.json()["state"]
+
+    with respx.mock() as router:
+        router.post("https://api.amazon.com/auth/o2/token").mock(
+            return_value=Response(
+                400,
+                json={
+                    "error": "invalid_grant",
+                    "error_description": f"bad code secret={client_secret}",
+                },
+            )
+        )
+        r = await client.post(
+            f"/api/v1/shops/{shop_id}/authorize",
+            json={"code": "expired-code", "state": state},
+            headers=h,
+        )
+    assert r.status_code == 502
+    assert r.json()["code"] == "UPSTREAM_ERROR"
+    assert r.json()["message"] == "平台授权码换取 token 失败"
+    assert client_secret not in r.text
+
+    # 异常发生在首次 commit 前：DB 中该 shop 无 status=active 的 authorization 记录
+    async with session_factory() as s:
+        await set_tenant(s, tid)
+        row = (
+            await s.execute(
+                text(
+                    "SELECT status FROM platform.authorization "
+                    "WHERE tenant_id = :tid AND shop_id = :sid"
+                ),
+                {"tid": str(tid), "sid": shop_id},
+            )
+        ).one_or_none()
+    assert row is None or row.status != "active"

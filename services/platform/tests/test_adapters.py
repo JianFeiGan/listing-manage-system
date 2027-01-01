@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import hmac
 import json
 from datetime import UTC, datetime
 from urllib.parse import parse_qs, urlsplit
@@ -140,6 +141,35 @@ async def test_amazon_fetch_shop_uses_verified_sellers_endpoint() -> None:
         assert shop.marketplace == "ATVPDKIKX0DER"
 
 
+async def test_amazon_fetch_shop_uses_external_id_when_given() -> None:
+    with respx.mock() as router:
+        route = router.get(
+            "https://sellingpartnerapi-na.amazon.com/sellers/v1/marketplaceParticipations"
+        ).mock(
+            return_value=Response(
+                200,
+                json={
+                    "payload": {
+                        "marketplaceParticipationList": [
+                            {
+                                "marketplace": {"id": "ATVPDKIKX0DER", "countryCode": "US"},
+                                "storeName": "AMZ US Store",
+                            }
+                        ]
+                    }
+                },
+            )
+        )
+        shop = await AmazonAdapter().fetch_shop(
+            access_token="amz-at-1",
+            credentials=CREDENTIALS,
+            external_id="A1SELLER123",
+        )
+        assert route.called
+        assert shop.external_id == "A1SELLER123"
+        assert shop.marketplace == "ATVPDKIKX0DER"
+
+
 # --- eBay ---
 
 
@@ -231,7 +261,9 @@ def test_tiktok_shop_authorize_url_contains_expected_params() -> None:
     assert f"{parts.scheme}://{parts.netloc}{parts.path}" == (
         "https://services.tiktokshop.com/open/authorize"
     )
-    assert q["app_key"] == ["cid-amz-123"] and q["state"] == ["st-tt-1"]
+    assert q["service_id"] == [CREDENTIALS.client_id] and q["state"] == ["st-tt-1"]
+    assert "app_key" not in q
+    assert "redirect_uri" not in q
 
 
 async def test_tiktok_shop_exchange_code_posts_and_parses_token() -> None:
@@ -284,6 +316,7 @@ async def test_tiktok_shop_refresh_access_token() -> None:
 
 
 async def test_tiktok_shop_fetch_shop_uses_verified_authorized_shops_endpoint() -> None:
+    creds = PlatformCredentials(client_id="tt-app-key", client_secret="tt-app-secret")
     with respx.mock() as router:
         route = router.get("https://open-api.tiktokglobalshop.com/authorization/202309/shops").mock(
             return_value=Response(
@@ -294,9 +327,38 @@ async def test_tiktok_shop_fetch_shop_uses_verified_authorized_shops_endpoint() 
                 },
             )
         )
-        shop = await TikTokShopAdapter().fetch_shop(access_token="tt-at-1")
-        assert route.calls.last.request.headers["x-tts-access-token"] == "tt-at-1"
+        shop = await TikTokShopAdapter().fetch_shop(access_token="tt-at-1", credentials=creds)
+        request = route.calls.last.request
+        assert request.headers["x-tts-access-token"] == "tt-at-1"
+        assert request.headers["content-type"] == "application/json"
+        q = _query(str(request.url))
+        assert q["app_key"] == ["tt-app-key"]
+        timestamp = q["timestamp"][0]
+        assert len(timestamp) == 10 and timestamp.isdigit()
+        # 测试内独立按调研 §3.2 R1099 计算期望签名，不复用实现
+        msg = (
+            creds.client_secret
+            + "/authorization/202309/shops"
+            + f"app_key{creds.client_id}timestamp{timestamp}"
+            + creds.client_secret
+        )
+        expected_sign = hmac.new(
+            creds.client_secret.encode(), msg.encode(), hashlib.sha256
+        ).hexdigest()
+        assert q["sign"] == [expected_sign]
         assert shop.external_id == "tt-shop-1" and shop.name == "TT 美国店" and shop.country == "US"
+
+
+async def test_tiktok_shop_fetch_shop_without_credentials_raises_missing_credentials() -> None:
+    with respx.mock(assert_all_called=False) as router:
+        route = router.get(
+            "https://open-api.tiktokglobalshop.com/authorization/202309/shops"
+        ).mock(return_value=Response(200, json={"code": 0, "data": {"shops": []}}))
+        with pytest.raises(PlatformError) as exc_info:
+            await TikTokShopAdapter().fetch_shop(access_token="tt-at-1")
+        assert exc_info.value.code == "MISSING_CREDENTIALS"
+        assert exc_info.value.retryable is False
+        assert route.called is False
 
 
 # --- Temu ---
