@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from starlette.datastructures import State
 
 from lms_platform.crypto import get_cipher
-from lms_platform.models import Credential, PlatformAccount, Shop
+from lms_platform.models import Authorization, Credential, PlatformAccount, Shop
 
 
 def _session_factory_for(state: State) -> async_sessionmaker[AsyncSession]:
@@ -221,3 +221,29 @@ async def list_credentials(
         )
     ).scalars()
     return list(rows.all())
+
+
+async def get_credential_by_platform(
+    session: AsyncSession, *, tenant_id: UUID, platform: str
+) -> Credential | None:
+    return (
+        await session.execute(
+            select(Credential).where(
+                Credential.tenant_id == tenant_id,
+                Credential.platform == platform,
+            )
+        )
+    ).scalar_one_or_none()
+
+
+async def get_authorization(
+    session: AsyncSession, *, tenant_id: UUID, shop_id: UUID
+) -> Authorization | None:
+    return (
+        await session.execute(
+            select(Authorization).where(
+                Authorization.tenant_id == tenant_id,
+                Authorization.shop_id == shop_id,
+            )
+        )
+    ).scalar_one_or_none()

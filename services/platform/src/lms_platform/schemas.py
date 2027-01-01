@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Literal
 from uuid import UUID
 
@@ -84,3 +85,19 @@ class CredentialResponse(BaseModel):
     id: UUID
     platform: str
     status: str
+
+
+class AuthorizeBody(BaseModel):
+    code: str = Field(min_length=1)
+    state: str = Field(min_length=1)
+
+
+class AuthorizeUrlResponse(BaseModel):
+    authorize_url: str
+    state: str
+
+
+class AuthorizeResponse(BaseModel):
+    shop_id: UUID
+    status: str
+    expires_at: datetime | None
