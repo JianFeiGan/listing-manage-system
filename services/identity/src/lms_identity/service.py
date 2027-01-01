@@ -48,6 +48,9 @@ TENANT_ADMIN_PERMISSIONS = (
     "product:write",
     "platform:read",
     "platform:write",
+    "supply:read",
+    "supply:write",
+    "supply:approve",
 )
 
 

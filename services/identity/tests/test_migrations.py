@@ -1,6 +1,9 @@
-from uuid import uuid4
+from typing import Any
+from uuid import UUID, uuid4
 
 import pytest
+from httpx import AsyncClient
+from lms_shared.db import set_tenant
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -123,3 +126,25 @@ async def test_m1_permissions_seeded(
     async with session_factory() as s:
         codes = set((await s.execute(text("SELECT code FROM identity.permission"))).scalars().all())
         assert {"product:read", "product:write", "platform:read", "platform:write"} <= codes
+
+
+@pytest.mark.asyncio
+async def test_supply_permissions_seeded(
+    client: AsyncClient,
+    provisioned_tenant: dict[str, Any],
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    expected = {"supply:read", "supply:write", "supply:approve"}
+    async with session_factory() as s:
+        codes = set((await s.execute(text("SELECT code FROM identity.permission"))).scalars().all())
+        assert expected <= codes
+
+    # 新建租户的 tenant_admin 角色自动获得 supply 权限码
+    async with session_factory() as s:
+        await set_tenant(s, UUID(provisioned_tenant["tenant_id"]))
+        granted = set((await s.execute(text(
+            "SELECT rp.permission_code FROM identity.role_permission rp "
+            "JOIN identity.role r ON r.id = rp.role_id "
+            "WHERE r.code = 'tenant_admin'"
+        ))).scalars().all())
+        assert expected <= granted

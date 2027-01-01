@@ -25,8 +25,10 @@ async def test_login_me_refresh_flow(
     assert me.status_code == 200
     assert me.json()["email"] == "boss@acme.test"
     assert "tenant_admin" in me.json()["roles"]
-    assert {"product:read", "product:write", "platform:read", "platform:write"} <= set(
-        me.json()["permissions"]
+    assert {"product:read", "product:write", "platform:read", "platform:write",
+            "supply:read", "supply:write", "supply:approve"} <= set(me.json()["permissions"])
+    assert {"supply:read", "supply:write", "supply:approve"} <= set(
+        security.decode_token(access).permissions
     )
     rr = await client.post("/api/v1/auth/refresh",
                            json={"refresh_token": r.json()["refresh_token"]})
