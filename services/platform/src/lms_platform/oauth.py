@@ -29,6 +29,13 @@ def _settings() -> PlatformSettings:
     return PlatformSettings()  # type: ignore[call-arg]
 
 
+def _redirect_uri_for(platform: str, settings: PlatformSettings) -> str:
+    """eBay 优先使用 EBAY_OAUTH_REDIRECT_URI（RuName），未设/空串回退 OAUTH_REDIRECT_URI。"""
+    if platform == "ebay":
+        return settings.ebay_oauth_redirect_uri or settings.oauth_redirect_uri
+    return settings.oauth_redirect_uri
+
+
 def _verify_state(state: str, *, tenant_id: UUID, shop_id: UUID) -> None:
     """校验 state 签名、有效期及 shop_id / tenant_id 匹配，失败统一抛 409。"""
     settings = _settings()
@@ -87,7 +94,9 @@ async def build_authorize_url(
         algorithm=settings.jwt_algorithm,
     )
     url = adapter.authorize_url(
-        state=state, redirect_uri=settings.oauth_redirect_uri, credentials=credentials
+        state=state,
+        redirect_uri=_redirect_uri_for(adapter.platform, settings),
+        credentials=credentials,
     )
     return url, state
 
@@ -113,7 +122,9 @@ async def complete_authorization(
     settings = _settings()
     try:
         token = await adapter.exchange_code(
-            code=code, redirect_uri=settings.oauth_redirect_uri, credentials=credentials
+            code=code,
+            redirect_uri=_redirect_uri_for(adapter.platform, settings),
+            credentials=credentials,
         )
     except PlatformError as exc:
         # 裁定 M1-16：换 token 失败显形为 502，不泄露平台原始响应；尚未首次 commit，回滚会话

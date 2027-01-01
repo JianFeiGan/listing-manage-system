@@ -4,6 +4,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from types import ModuleType
 from typing import Any
+from urllib.parse import parse_qs, urlsplit
 from uuid import UUID, uuid4
 
 import jwt
@@ -653,3 +654,101 @@ async def test_complete_authorization_exchange_failure_returns_502_upstream_erro
             )
         ).one_or_none()
     assert row is None or row.status != "active"
+
+
+async def test_ebay_authorize_and_exchange_use_ebay_ru_name_override(
+    client: AsyncClient,
+    make_auth: AuthFactory,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("OAUTH_REDIRECT_URI", "https://app.example.com/api/v1/oauth/callback")
+    monkeypatch.setenv("EBAY_OAUTH_REDIRECT_URI", "RuName-Override-123")
+    _oauth_module()
+
+    tid = uuid4()
+    shop, h = await _setup_shop(client, make_auth, tid, platform="ebay", client_id="eb-cid")
+    shop_id = shop["id"]
+
+    r_url = await client.get(f"/api/v1/shops/{shop_id}/authorize-url", headers=h)
+    assert r_url.status_code == 200
+    body = r_url.json()
+    query = parse_qs(urlsplit(body["authorize_url"]).query)
+    assert query["redirect_uri"] == ["RuName-Override-123"]
+    state = body["state"]
+
+    with respx.mock() as router:
+        route = router.post("https://api.ebay.com/identity/v1/oauth2/token").mock(
+            return_value=Response(
+                200,
+                json={
+                    "access_token": "eb-at-1",
+                    "refresh_token": "eb-rt-1",
+                    "expires_in": 7200,
+                    "token_type": "Bearer",
+                },
+            )
+        )
+        r = await client.post(
+            f"/api/v1/shops/{shop_id}/authorize",
+            json={"code": "c1", "state": state},
+            headers=h,
+        )
+        assert r.status_code == 200
+        form = parse_qs(route.calls.last.request.content.decode())
+        assert form["redirect_uri"] == ["RuName-Override-123"]
+
+
+async def test_amazon_exchange_ignores_ebay_ru_name_override(
+    client: AsyncClient,
+    make_auth: AuthFactory,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("OAUTH_REDIRECT_URI", "https://app.example.com/api/v1/oauth/callback")
+    monkeypatch.setenv("EBAY_OAUTH_REDIRECT_URI", "RuName-Override-123")
+    _oauth_module()
+
+    tid = uuid4()
+    shop, h = await _setup_shop(client, make_auth, tid, platform="amazon", client_id="amz-cid")
+    shop_id = shop["id"]
+
+    r_url = await client.get(f"/api/v1/shops/{shop_id}/authorize-url", headers=h)
+    assert r_url.status_code == 200
+    state = r_url.json()["state"]
+
+    with respx.mock() as router:
+        route = router.post("https://api.amazon.com/auth/o2/token").mock(
+            return_value=Response(
+                200,
+                json={
+                    "access_token": "amz-at-1",
+                    "refresh_token": "amz-rt-1",
+                    "expires_in": 3600,
+                    "token_type": "bearer",
+                },
+            )
+        )
+        r = await client.post(
+            f"/api/v1/shops/{shop_id}/authorize",
+            json={"code": "c1", "state": state},
+            headers=h,
+        )
+        assert r.status_code == 200
+        form = parse_qs(route.calls.last.request.content.decode())
+        assert form["redirect_uri"] == ["https://app.example.com/api/v1/oauth/callback"]
+
+
+async def test_ebay_redirect_uri_falls_back_to_oauth_redirect_uri_when_unset(
+    client: AsyncClient,
+    make_auth: AuthFactory,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("EBAY_OAUTH_REDIRECT_URI", raising=False)
+    monkeypatch.setenv("OAUTH_REDIRECT_URI", "https://app.example.com/fallback-cb")
+    _oauth_module()
+
+    tid = uuid4()
+    shop, h = await _setup_shop(client, make_auth, tid, platform="ebay", client_id="eb-cid")
+    r_url = await client.get(f"/api/v1/shops/{shop['id']}/authorize-url", headers=h)
+    assert r_url.status_code == 200
+    query = parse_qs(urlsplit(r_url.json()["authorize_url"]).query)
+    assert query["redirect_uri"] == ["https://app.example.com/fallback-cb"]

@@ -169,7 +169,8 @@ services:
       JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in .env or environment}
       JWT_ALGORITHM: HS256
       CREDENTIAL_ENCRYPTION_KEY: ${CREDENTIAL_ENCRYPTION_KEY:?set CREDENTIAL_ENCRYPTION_KEY in .env or environment}
-      OAUTH_REDIRECT_URI: http://localhost/api/v1/oauth/callback
+      OAUTH_REDIRECT_URI: ${OAUTH_REDIRECT_URI:-http://localhost/api/v1/oauth/callback}
+      EBAY_OAUTH_REDIRECT_URI: ${EBAY_OAUTH_REDIRECT_URI:-}
       TOKEN_REFRESH_SKEW_SECONDS: "300"
     depends_on:
       postgres:

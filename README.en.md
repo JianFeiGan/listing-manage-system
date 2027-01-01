@@ -178,7 +178,7 @@ POSTGRES_PASSWORD=<your-password> bash infra/migrate.sh   # migrate shared / ide
 ### Platform OAuth Configuration & Known Limitations (M1)
 
 - **`CREDENTIAL_ENCRYPTION_KEY`**: required by the platform service to encrypt shop credentials at rest (Fernet key); see `infra/env.example` for the generation command.
-- **`OAUTH_REDIRECT_URI` and eBay RuName**: defaults to `http://localhost/api/v1/oauth/callback`; for eBay environments, `OAUTH_REDIRECT_URI` must be set to the **RuName** registered in the eBay Developer portal (not the callback URL itself).
+- **`OAUTH_REDIRECT_URI` and `EBAY_OAUTH_REDIRECT_URI` (eBay RuName)**: `OAUTH_REDIRECT_URI` defaults to `http://localhost/api/v1/oauth/callback` and is used by Amazon / Temu; eBay's RuName is configured separately via `EBAY_OAUTH_REDIRECT_URI`, which takes precedence for eBay authorization and token exchange when set, falling back to `OAUTH_REDIRECT_URI` when unset (or empty), so multiple marketplaces can coexist without conflict.
 - **Amazon OAuth callback**: carries `selling_partner_id` and `spapi_oauth_code` (the LWA authorization code); `spapi_oauth_code` expires in **5 minutes**, so exchange it promptly.
 - **Known limitations**:
   - Whether TikTok `service_id` and `app_key` always share the same value is unverified (`authorize_url` currently passes `service_id=client_id` per official docs).

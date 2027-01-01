@@ -183,7 +183,7 @@ POSTGRES_PASSWORD=<你设置的口令> bash infra/migrate.sh   # 依次迁移 sh
 ### 平台 OAuth 配置说明与已知限制（M1）
 
 - **`CREDENTIAL_ENCRYPTION_KEY`**：platform 服务必填，用于店铺凭证加密落库（Fernet key），生成命令见 `infra/env.example`。
-- **`OAUTH_REDIRECT_URI` 与 eBay RuName**：默认值为 `http://localhost/api/v1/oauth/callback`；在 eBay 环境部署时，`OAUTH_REDIRECT_URI` 必须设为 eBay Developer 后台注册的 **RuName**（而非回调 URL 本身）。
+- **`OAUTH_REDIRECT_URI` 与 `EBAY_OAUTH_REDIRECT_URI`（eBay RuName）**：`OAUTH_REDIRECT_URI` 默认为 `http://localhost/api/v1/oauth/callback`，供 Amazon / Temu 授权与换 token 使用；eBay 的 RuName 通过 `EBAY_OAUTH_REDIRECT_URI` 单独配置，设置后优先用于 eBay 授权与换 token，未设置（或为空串）时回退 `OAUTH_REDIRECT_URI`，多平台同时部署互不干扰。
 - **Amazon OAuth 回调**：回调会携带 `selling_partner_id` 与 `spapi_oauth_code`（即 LWA authorization code），其中 `spapi_oauth_code` **5 分钟**内有效，需及时换取 token。
 - **已知限制**：
   - TikTok `service_id` 与 `app_key` 的值是否恒等尚未核实（当前 `authorize_url` 按官方文档传 `service_id=client_id`）。
