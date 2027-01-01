@@ -25,7 +25,7 @@
 
 > 💡 **一句话介绍**：listing-manage-system 把跨境电商「产品开发 → 商品管理 → 采购货源 → 库存 → 供应链物流 → 刊登 → 平台账号 → 订单 → 售后 → 财务 → 广告 → AI 中心」的完整经营链路装进一套多租户 SaaS 系统：Amazon / eBay / TikTok Shop / Temu 多平台统一接入，每家公司的定制需求以**插件**方式挂到核心流程的扩展点，而不是改核心代码。
 
-> 🚧 **当前进度**：**M0 工程底座与 M1 商品与平台账号已完成** —— M0 多租户 RLS、租户 / 登录 / RBAC / 审计、outbox 事件链路、插件运行时 hello-world、可观测性、部署脚手架与 CI 门禁全部落地；M1 新增 product（开发项目/任务/样品 → SPU/SKU、类目、渠道映射）与 platform（平台账号 / 店铺 / 加密凭证 / 授权与自动刷新 + Amazon、eBay、TikTok Shop、Temu 4 平台 OAuth 适配器）、共享鉴权 `lms_shared.auth`、gateway 前缀路由与 6 服务迁移部署集成（233 个 Python 测试 + 17 个前端测试，Python 覆盖率 94.72%）。后续按 M2–M8 里程碑推进，目标 V1 全量交付 12 个业务模块 + 多租户 + 插件机制。
+> 🚧 **当前进度**：**M0 工程底座与 M1 商品与平台账号已完成** —— M0 多租户 RLS、租户 / 登录 / RBAC / 审计、outbox 事件链路、插件运行时 hello-world、可观测性、部署脚手架与 CI 门禁全部落地；M1 新增 product（开发项目/任务/样品 → SPU/SKU、类目、渠道映射）与 platform（平台账号 / 店铺 / 加密凭证 / 授权与自动刷新 + Amazon、eBay、TikTok Shop、Temu 4 平台 OAuth 适配器）、共享鉴权 `lms_shared.auth`、gateway 前缀路由与 6 服务迁移部署集成（243 个 Python 测试 + 17 个前端测试，Python 覆盖率 94.74%）。后续按 M2–M8 里程碑推进，目标 V1 全量交付 12 个业务模块 + 多租户 + 插件机制。
 
 ---
 
@@ -128,7 +128,7 @@ listing-manage-system 是一套**对外提供的多租户 SaaS 跨境商品管�
 | plugin-sdk + plugin-runner | `PluginManifest`、版本化扩展点、hello-world 插件；子进程 handler allowlist、最小环境变量、超时中止进程组 |
 | 可观测性 | `X-Trace-Id` / W3C `traceparent` 透传、Prometheus `/metrics`、结构化日志 |
 | 部署脚手架 | `infra/`：docker compose（PostgreSQL 16 / Redis 7 / RabbitMQ / nginx + 4 个应用服务）、Dockerfile、`migrate.sh`、`init.sql` |
-| 质量门禁 | pytest 覆盖率 ≥ 80% 阻断（当前 **91.98%**）、vitest v8 阈值 80%（当前 **100%**）、ruff、mypy strict、CI |
+| 质量门禁 | pytest 覆盖率 ≥ 80% 阻断（当前 **94.74%**）、vitest v8 阈值 80%（当前 **100%**）、ruff、mypy strict、CI |
 | 前端 | `apps/web`：Vue 3 + TypeScript + Vite + Pinia + Vue Router + Element Plus + Axios，登录页 + 鉴权流程 |
 
 ---
@@ -162,7 +162,7 @@ cd listing-manage-system
 uv sync --all-packages
 uv run ruff check .
 uv run mypy packages services
-uv run pytest                  # 130 passed · 覆盖率 91.98%（< 80% 失败）
+uv run pytest                  # 243 passed · 覆盖率 94.74%（< 80% 失败）
 
 # 前端
 pnpm install --frozen-lockfile

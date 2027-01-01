@@ -887,7 +887,7 @@ async def test_development_project_is_tenant_isolated(client, make_auth) -> None
 **3. Type consistency**
 - `lms_shared.auth` 的 `CurrentUser` / `get_current_user` / `require_permission` 在 Task 1 定义，Task 3–11 的 `api/*.py` 统一使用 `Depends(require_permission("<code>"))` 与 `current: CurrentUser`。
 - `TokenCipher`（Task 9）在 Task 11 的 `oauth.py` 复用；`PlatformAdapter` / `PlatformCredentials` / `OAuthToken` / `PlatformError` / `get_adapter`（Task 10）在 Task 11 使用，命名一致。
-- 表名/列名：product 用 `spu` / `sku` / `spu_image` / `category` / `category_attribute` / `development_project` / `review_record` / `development_task` / `sample` / `channel_mapping`；platform 用 `platform_account` / `shop` / `credential` / `authorization` / `rate_limit_quota`，与 Task 3/8 定义一致。
+- 表名/列名：product 用 `spu` / `sku` / `product_image` / `category` / `attribute` / `development_project` / `review_record` / `development_task` / `sample` / `channel_mapping`；platform 用 `platform_account` / `shop` / `credential` / `authorization` / `rate_limit_quota`，与 Task 3/8 定义一致。
 
 **4. Review Focus**
 每条 Review Focus 都有对应测试：跨租户访问（Task 4/9/11 的 `*_cross_tenant_404` 与 `*_cross_tenant_403`）；越权（各 `test_missing_permission_returns_403` / `test_authorize_requires_write_permission_403`）；密文（Task 9 `test_credentials_are_encrypted_at_rest`、Task 11 `test_complete_authorization_stores_encrypted_tokens`）；刷新失败（Task 11 `test_refresh_failure_marks_authorization_invalid`）；状态机非法流转（Task 5 `test_invalid_transition_returns_409`）。

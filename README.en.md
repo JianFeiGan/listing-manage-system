@@ -25,7 +25,7 @@
 
 > 💡 **In one sentence**: listing-manage-system puts the whole cross-border e-commerce operating loop — product development → product master data → sourcing & inventory → logistics → listing → platform accounts → orders → after-sales → finance → ads → AI center — into one multi-tenant SaaS system. It connects Amazon / eBay / TikTok Shop / Temu in a unified way, and each company's custom needs plug into versioned extension points instead of forking the core code.
 
-> 🚧 **Status**: **M0 engineering foundation and M1 products & platform accounts are complete** — M0 multi-tenant RLS, tenant / login / RBAC / audit, outbox event pipeline, plugin-runner hello-world, observability, deployment scaffolding and CI gates are in place; M1 adds the product service (development projects/tasks/samples → SPU/SKU, categories, channel mappings), the platform service (accounts / shops / encrypted credentials / authorization & auto-refresh with Amazon, eBay, TikTok Shop and Temu OAuth adapters), shared auth (`lms_shared.auth`), gateway prefix routing and 6-service migration/deployment wiring (233 Python tests + 17 frontend tests, Python coverage 94.72%). Further milestones M2–M8 proceed toward V1 with all 12 modules + multi-tenancy + plugin mechanism.
+> 🚧 **Status**: **M0 engineering foundation and M1 products & platform accounts are complete** — M0 multi-tenant RLS, tenant / login / RBAC / audit, outbox event pipeline, plugin-runner hello-world, observability, deployment scaffolding and CI gates are in place; M1 adds the product service (development projects/tasks/samples → SPU/SKU, categories, channel mappings), the platform service (accounts / shops / encrypted credentials / authorization & auto-refresh with Amazon, eBay, TikTok Shop and Temu OAuth adapters), shared auth (`lms_shared.auth`), gateway prefix routing and 6-service migration/deployment wiring (243 Python tests + 17 frontend tests, Python coverage 94.74%). Further milestones M2–M8 proceed toward V1 with all 12 modules + multi-tenancy + plugin mechanism.
 
 ---
 
@@ -123,7 +123,7 @@ listing-manage-system is a **multi-tenant SaaS product management system** for s
 | plugin-sdk + plugin-runner | `PluginManifest`, versioned extension points, hello-world plugin; handler allowlist, minimal env, timeout kills the process group |
 | Observability | `X-Trace-Id` / W3C `traceparent` propagation, Prometheus `/metrics`, structured logging |
 | Deployment scaffolding | `infra/`: docker compose (PostgreSQL 16 / Redis 7 / RabbitMQ / nginx + 4 app services), Dockerfiles, `migrate.sh`, `init.sql` |
-| Quality gates | pytest coverage ≥ 80% blocking (currently **91.98%**), vitest v8 threshold 80% (currently **100%**), ruff, mypy strict, CI |
+| Quality gates | pytest coverage ≥ 80% blocking (currently **94.74%**), vitest v8 threshold 80% (currently **100%**), ruff, mypy strict, CI |
 | Web | `apps/web`: Vue 3 + TypeScript + Vite + Pinia + Vue Router + Element Plus + Axios; login page + auth flow |
 
 ---
@@ -157,7 +157,7 @@ cd listing-manage-system
 uv sync --all-packages
 uv run ruff check .
 uv run mypy packages services
-uv run pytest                  # 130 passed · 91.98% coverage (fails below 80%)
+uv run pytest                  # 243 passed · 94.74% coverage (fails below 80%)
 
 # Frontend
 pnpm install --frozen-lockfile
