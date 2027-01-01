@@ -33,6 +33,9 @@ def configure_logging(service_name: str, level: int = logging.INFO) -> None:
     root.handlers.clear()
     root.addHandler(handler)
     root.setLevel(level)
+    # 压低 httpx/httpcore 请求日志级别，避免平台请求 URL query 中的密钥进入日志
+    logging.getLogger("httpx").setLevel(logging.WARNING)
+    logging.getLogger("httpcore").setLevel(logging.WARNING)
 
 
 def get_logger(name: str) -> logging.Logger:

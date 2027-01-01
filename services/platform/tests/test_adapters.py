@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import logging
 from datetime import UTC, datetime
 from urllib.parse import parse_qs, urlsplit
 
@@ -313,6 +314,72 @@ async def test_tiktok_shop_refresh_access_token() -> None:
         q = _query(str(route.calls.last.request.url))
         assert q["grant_type"] == ["refresh_token"] and q["refresh_token"] == ["tt-rt-1"]
         assert token.access_token == "tt-at-2" and token.refresh_token == "tt-rt-2"
+
+
+async def test_tiktok_token_requests_do_not_log_credentials() -> None:
+    # 回归：httpx INFO 请求日志会把 query 中的 app_secret/auth_code/refresh_token 写进日志
+    from lms_shared.logging import configure_logging
+
+    client_secret = "tt-secret-do-not-log"
+    auth_code = "tt-auth-code-do-not-log"
+    refresh_token = "tt-refresh-token-do-not-log"
+    creds = PlatformCredentials(client_id="tt-app-key", client_secret=client_secret)
+    records: list[str] = []
+
+    class _Capture(logging.Handler):
+        def emit(self, record: logging.LogRecord) -> None:
+            records.append(self.format(record))
+
+    root = logging.getLogger()
+    httpx_logger = logging.getLogger("httpx")
+    httpcore_logger = logging.getLogger("httpcore")
+    prev_handlers = root.handlers[:]
+    prev_level = root.level
+    prev_httpx = httpx_logger.level
+    prev_httpcore = httpcore_logger.level
+    try:
+        # configure_logging 会清空 root handlers，必须先调用再挂临时捕获 handler
+        configure_logging("test")
+        root.addHandler(_Capture())
+        with respx.mock() as router:
+            router.get("https://auth.tiktok-shops.com/api/v2/token/get").mock(
+                return_value=Response(
+                    200,
+                    json={
+                        "code": 0,
+                        "data": {
+                            "access_token": "tt-at-1",
+                            "refresh_token": "tt-rt-new",
+                            "access_token_expire_in": 1893456000,
+                        },
+                    },
+                )
+            )
+            router.get("https://auth.tiktok-shops.com/api/v2/token/refresh").mock(
+                return_value=Response(
+                    200,
+                    json={
+                        "access_token": "tt-at-2",
+                        "refresh_token": "tt-rt-2",
+                        "access_token_expire_in": 1893456000,
+                    },
+                )
+            )
+            adapter = TikTokShopAdapter()
+            await adapter.exchange_code(
+                code=auth_code, redirect_uri="https://app.example/cb", credentials=creds
+            )
+            await adapter.refresh_access_token(refresh_token=refresh_token, credentials=creds)
+    finally:
+        root.handlers[:] = prev_handlers
+        root.setLevel(prev_level)
+        httpx_logger.setLevel(prev_httpx)
+        httpcore_logger.setLevel(prev_httpcore)
+
+    joined = "\n".join(records)
+    assert client_secret not in joined
+    assert auth_code not in joined
+    assert refresh_token not in joined
 
 
 async def test_tiktok_shop_fetch_shop_uses_verified_authorized_shops_endpoint() -> None:
