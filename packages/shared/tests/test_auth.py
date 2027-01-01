@@ -1,0 +1,108 @@
+from datetime import UTC, datetime, timedelta
+from uuid import uuid4
+
+import jwt
+import pytest
+from fastapi import Depends, FastAPI, Request
+from fastapi.responses import JSONResponse
+from fastapi.testclient import TestClient
+from lms_shared.auth import CurrentUser, decode_token, parse_bearer_token, require_permission
+from lms_shared.errors import AppError, UnauthenticatedError
+
+
+@pytest.fixture(autouse=True)
+def _env(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DATABASE_URL", "postgresql+asyncpg://u:p@localhost:5432/db")
+    monkeypatch.setenv("REDIS_URL", "redis://localhost:6379/0")
+    monkeypatch.setenv("RABBITMQ_URL", "amqp://guest:guest@localhost:5672/")
+    monkeypatch.setenv("JWT_SECRET", "x" * 32)
+    monkeypatch.setenv("JWT_ALGORITHM", "HS256")
+
+
+def _make_token(**claims: object) -> str:
+    now = datetime.now(UTC)
+    return jwt.encode(
+        {"iat": now, "exp": now + timedelta(minutes=5), **claims},
+        "x" * 32,
+        algorithm="HS256",
+    )
+
+
+def test_decode_token_returns_payload() -> None:
+    sub, tid = uuid4(), uuid4()
+    token = _make_token(
+        sub=str(sub), tenant_id=str(tid), type="access", permissions=["product:read"]
+    )
+    payload = decode_token(token)
+    assert payload.sub == sub and payload.tenant_id == tid
+    assert payload.type == "access" and payload.permissions == ["product:read"]
+    assert payload.scope is None
+
+
+def test_decode_token_rejects_bad_signature() -> None:
+    token = jwt.encode({"sub": str(uuid4()), "type": "access"}, "wrong", algorithm="HS256")
+    with pytest.raises(UnauthenticatedError):
+        decode_token(token)
+
+
+def test_decode_token_rejects_unknown_type() -> None:
+    token = _make_token(sub=str(uuid4()), tenant_id=str(uuid4()), type="id")
+    with pytest.raises(UnauthenticatedError):
+        decode_token(token)
+
+
+def test_parse_bearer_token_rejects_missing_header() -> None:
+    with pytest.raises(UnauthenticatedError):
+        parse_bearer_token(None)
+    with pytest.raises(UnauthenticatedError):
+        parse_bearer_token("Basic abc")
+
+
+def _app() -> FastAPI:
+    app = FastAPI()
+
+    @app.exception_handler(AppError)
+    async def _handle_app_error(request: Request, exc: AppError) -> JSONResponse:
+        return JSONResponse(
+            status_code=exc.status_code,
+            content={"code": exc.code, "message": exc.message},
+        )
+
+    @app.get("/me")
+    def me(
+        user: CurrentUser = Depends(require_permission("product:read")),  # noqa: B008
+    ) -> dict[str, str]:
+        return {"user_id": str(user.user_id)}
+
+    return app
+
+
+def test_require_permission_rejects_missing_permission() -> None:
+    token = _make_token(
+        sub=str(uuid4()),
+        tenant_id=str(uuid4()),
+        type="access",
+        permissions=["audit:read"],
+    )
+    resp = TestClient(_app()).get("/me", headers={"Authorization": f"Bearer {token}"})
+    assert resp.status_code == 403
+
+
+def test_require_permission_allows_granted_permission() -> None:
+    token = _make_token(
+        sub=str(uuid4()),
+        tenant_id=str(uuid4()),
+        type="access",
+        permissions=["product:read"],
+    )
+    resp = TestClient(_app()).get("/me", headers={"Authorization": f"Bearer {token}"})
+    assert resp.status_code == 200
+
+
+def test_get_current_user_rejects_refresh_platform_and_tenantless_tokens() -> None:
+    refresh = _make_token(sub=str(uuid4()), tenant_id=str(uuid4()), type="refresh")
+    platform = _make_token(sub=str(uuid4()), type="access", scope="platform")
+    no_tenant = _make_token(sub=str(uuid4()), type="access")
+    for token in (refresh, platform, no_tenant):
+        resp = TestClient(_app()).get("/me", headers={"Authorization": f"Bearer {token}"})
+        assert resp.status_code == 401
