@@ -27,11 +27,6 @@ PRODUCT_DIR = Path(__file__).resolve().parents[1]
 APP_DB_USER = "app_user"
 APP_DB_PASSWORD = "product_app_password"
 
-# pytest 默认 prepend 导入模式下，本目录的 test_migrations 与根 tests/contract/test_migrations.py
-# 同名会触发 ImportPathMismatchError；收集 product 测试前清掉已缓存的其他同名模块，
-# 根测试已收集的模块对象不受影响（testpaths 顺序保证根测试先收集）。
-sys.modules.pop("test_migrations", None)
-
 # 清理时按依赖逆序排列的全部 product 业务表
 PRODUCT_TABLES_SQL = (
     "product.channel_mapping, product.product_image, product.sku, product.spu, "
