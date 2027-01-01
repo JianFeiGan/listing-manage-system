@@ -74,6 +74,19 @@ async def test_strips_spoofed_headers_and_injects_token_identity(
 
 
 @pytest.mark.asyncio
+async def test_strips_forged_internal_token_header(client, valid_token, upstream) -> None:
+    r = await client.get(
+        "/api/v1/auth/me",
+        headers={
+            "Authorization": f"Bearer {valid_token}",
+            "X-Internal-Token": "forged",
+        },
+    )
+    assert r.status_code == 200
+    assert "X-Internal-Token" not in upstream.last_headers
+
+
+@pytest.mark.asyncio
 async def test_missing_request_id_is_generated(client, valid_token, upstream) -> None:
     r = await client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {valid_token}"})
     assert r.status_code == 200

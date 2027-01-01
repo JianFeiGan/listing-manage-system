@@ -24,6 +24,7 @@ _STRIPPED_HEADERS = (
     "X-User-Id",
     "X-Tenant-Id",
     "X-Platform-Admin-Id",
+    "X-Internal-Token",
     "traceparent",
     "X-Trace-Id",
 )

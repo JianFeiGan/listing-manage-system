@@ -12,3 +12,4 @@ class BaseServiceSettings(BaseSettings):
     jwt_algorithm: str = "HS256"
     access_token_ttl_minutes: int = 30
     refresh_token_ttl_days: int = 7
+    internal_api_token: str | None = None

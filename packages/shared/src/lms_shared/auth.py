@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hmac
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from typing import Annotated, Any
@@ -118,3 +119,16 @@ def require_permission(code: str) -> Callable[[CurrentUser], CurrentUser]:
         return current
 
     return _check
+
+
+def require_internal_token(
+    x_internal_token: Annotated[str | None, Header()] = None,
+) -> None:
+    """内部接口令牌依赖：未配置、缺失或不匹配一律 401（无 dev 旁路）。"""
+    expected = _settings().internal_api_token
+    if (
+        expected is None
+        or x_internal_token is None
+        or not hmac.compare_digest(x_internal_token, expected)
+    ):
+        raise UnauthenticatedError("内部接口令牌无效")

@@ -212,3 +212,12 @@ async def test_lifespan_tolerates_broker_down_and_disposes_engine(
     assert attempts
     assert getattr(app.state, "engine", None) is None
     assert getattr(app.state, "session_factory", None) is None
+
+
+def test_identity_relay_reexports_shared_relay() -> None:
+    from lms_identity import relay as identity_relay
+    from lms_shared import relay as shared_relay
+
+    assert identity_relay.run_relay_forever is shared_relay.run_relay_forever
+    assert identity_relay.publish_to_rabbitmq is shared_relay.publish_to_rabbitmq
+    assert identity_relay.EVENTS_EXCHANGE == shared_relay.EVENTS_EXCHANGE
