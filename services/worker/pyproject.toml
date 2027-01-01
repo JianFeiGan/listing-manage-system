@@ -5,7 +5,7 @@ requires-python = ">=3.12"
 dependencies = [
   "lms-shared",
   "aio-pika>=9",
-  "sqlalchemy[asyncio]>=2",
+  "sqlalchemy[asyncio]>=2.1.10",
   "alembic>=1.13",
 ]
 

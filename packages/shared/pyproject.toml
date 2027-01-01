@@ -5,7 +5,7 @@ requires-python = ">=3.12"
 dependencies = [
   "pydantic>=2",
   "pydantic-settings>=2",
-  "sqlalchemy[asyncio]>=2",
+  "sqlalchemy[asyncio]>=2.1.10",
   "asyncpg>=0.29",
   "aio-pika>=9",
   "argon2-cffi>=23",
