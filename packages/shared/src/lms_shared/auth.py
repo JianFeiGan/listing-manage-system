@@ -127,8 +127,10 @@ def require_internal_token(
     """内部接口令牌依赖：未配置、缺失或不匹配一律 401（无 dev 旁路）。"""
     expected = _settings().internal_api_token
     if (
-        expected is None
-        or x_internal_token is None
-        or not hmac.compare_digest(x_internal_token, expected)
+        not expected
+        or not x_internal_token
+        or not hmac.compare_digest(
+            x_internal_token.encode("utf-8"), expected.encode("utf-8")
+        )
     ):
         raise UnauthenticatedError("内部接口令牌无效")

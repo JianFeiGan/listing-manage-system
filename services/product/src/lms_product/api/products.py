@@ -31,6 +31,15 @@ from lms_product.schemas import (
 
 router = APIRouter(prefix="/api/v1", tags=["products"])
 
+_CSV_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+
+
+def _csv_safe_cell(value: str) -> str:
+    """中和 CSV 公式注入：字符串单元格以公式/控制前缀开头时前置单引号。"""
+    if value.startswith(_CSV_FORMULA_PREFIXES):
+        return "'" + value
+    return value
+
 
 @router.post("/spus", response_model=SpuResponse, status_code=201)
 async def create_spu(
@@ -131,11 +140,11 @@ async def export_spus(
         writer.writerow(
             [
                 str(spu.id),
-                spu.code,
-                spu.name,
+                _csv_safe_cell(spu.code),
+                _csv_safe_cell(spu.name),
                 str(spu.category_id) if spu.category_id is not None else "",
                 spu.status,
-                spu.currency,
+                _csv_safe_cell(spu.currency),
                 "" if spu.cost_price is None else str(spu.cost_price),
                 "" if spu.sale_price is None else str(spu.sale_price),
             ]

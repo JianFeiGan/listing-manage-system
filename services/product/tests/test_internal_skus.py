@@ -4,6 +4,7 @@ from collections.abc import Callable
 from typing import Any
 from uuid import uuid4
 
+import pytest
 from httpx import AsyncClient
 
 AuthFactory = Callable[..., dict[str, str]]
@@ -125,3 +126,25 @@ async def test_internal_resolve_skus_returns_items_and_missing(
         headers=headers,
     )
     assert r.status_code == 422
+
+
+async def test_internal_resolve_skus_rejects_blank_token_config(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """INTERNAL_API_TOKEN 配成空串时视同未配置：空值头也不能通过（无 fail-open）。"""
+    monkeypatch.setenv("INTERNAL_API_TOKEN", "")
+    r = await client.post(
+        "/internal/skus/resolve",
+        json={"codes": ["ANY"]},
+        headers={"X-Internal-Token": "", "X-Tenant-Id": str(uuid4())},
+    )
+    assert r.status_code == 401
+    # 非 ASCII 令牌同样 401（不得因 compare_digest 抛 TypeError 变 500）；
+    # httpx 的 str 头值仅支持 ASCII，用 latin-1 字节发送 "é-token"
+    monkeypatch.setenv("INTERNAL_API_TOKEN", "test-internal-token")
+    r = await client.post(
+        "/internal/skus/resolve",
+        json={"codes": ["ANY"]},
+        headers={"X-Internal-Token": b"\xe9-token", "X-Tenant-Id": str(uuid4())},
+    )
+    assert r.status_code == 401

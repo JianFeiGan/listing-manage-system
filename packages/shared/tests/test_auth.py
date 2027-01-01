@@ -144,3 +144,27 @@ def test_require_internal_token_accepts_matching_and_rejects_missing_or_wrong(
     # 未配置 INTERNAL_API_TOKEN 时即使带头也一律 401（无 dev 旁路）
     monkeypatch.delenv("INTERNAL_API_TOKEN")
     assert client.get("/internal/ping", headers=headers).status_code == 401
+
+
+def test_require_internal_token_rejects_blank_config_and_blank_header(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = TestClient(_internal_app())
+    # 空串/空白 env 视同未配置：携带空值头也必须 401（不得 fail-open）
+    for blank in ("", "   "):
+        monkeypatch.setenv("INTERNAL_API_TOKEN", blank)
+        assert (
+            client.get("/internal/ping", headers={"X-Internal-Token": ""}).status_code == 401
+        )
+        assert (
+            client.get("/internal/ping", headers={"X-Internal-Token": blank}).status_code == 401
+        )
+
+
+def test_require_internal_token_rejects_non_ascii_header(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("INTERNAL_API_TOKEN", "test-internal-token")
+    # 非 ASCII 令牌应返回 401，而不是 compare_digest 对非 ASCII str 抛 TypeError
+    with pytest.raises(UnauthenticatedError):
+        require_internal_token(x_internal_token="令牌")

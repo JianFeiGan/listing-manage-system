@@ -8,7 +8,7 @@ from uuid import UUID
 
 from fastapi import Request
 from lms_shared.config import BaseServiceSettings
-from lms_shared.db import create_engine, create_session_factory
+from lms_shared.db import create_engine, create_session_factory, set_tenant
 from lms_shared.errors import AppError, ConflictError, NotFoundError
 from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
@@ -684,7 +684,8 @@ async def import_spus(
         await session.commit()
     except IntegrityError as exc:
         await session.rollback()
-        # 并发下同 import_key 已被另一请求写入：返回已存记录
+        # rollback 结束事务会清空事务级 app.tenant_id：重设租户上下文后回查并发已存记录
+        await set_tenant(session, tenant_id)
         existing = await _find_import_record(
             session, tenant_id=tenant_id, import_key=import_key
         )
