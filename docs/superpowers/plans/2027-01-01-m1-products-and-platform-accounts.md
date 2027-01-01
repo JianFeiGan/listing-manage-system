@@ -456,7 +456,7 @@ async def test_development_project_is_tenant_isolated(client, make_auth) -> None
   - `PATCH /api/v1/spus/{id}`（`product:write`）body `{name?, category_id?, status?}`（status 用 `Literal`）→ 200
   - `POST /api/v1/spus/{id}/skus`（`product:write`）body `{code: str(1..100), barcode?: str|null, spec?: dict}` → 201 `{id, spu_id, code, barcode, spec, status: "draft"}`；重复 code → 409
   - `GET /api/v1/spus/{id}/skus`（`product:read`）→ 列表
-  - `PATCH /api/v1/skus/{id}`（`product:write`）body `{barcode?, spec?, status?}` → 200
+  - `PATCH /api/v1/skus/{id}`（`product:write`）body `{barcode?, spec?, status?}` → 200（`status` 为可选但不可为 null，校验 `min_length=1, max_length=32`：显式传 `null`、`""` 或 >32 字符均返回 422）
   - `POST /api/v1/spus/{id}/images`（`product:write`）body `{url: str, kind: str = "main", sort: int = 0}` → 201 `{id, spu_id, url, kind, sort}`
   - `GET /api/v1/spus/{id}/images`（`product:read`）→ 列表（按 sort 升序）
   - `POST /api/v1/channel-mappings`（`product:write`）body `{spu_id, platform: Literal["amazon","ebay","tiktok_shop","temu"], channel_fields: dict}` → 201 `{id, spu_id, platform, channel_fields}`；重复 `(tenant_id, spu_id, platform)` → 409；spu 不存在 → 404
