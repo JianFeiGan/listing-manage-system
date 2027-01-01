@@ -413,3 +413,84 @@ class StockCountListResponse(BaseModel):
 
 class StockCountTransitionRequest(BaseModel):
     action: Literal["start", "complete", "cancel"]
+
+
+class OpeningImportRow(BaseModel):
+    """期初导入单行：字段均给默认值，单行非法数据进入 failures 而非整单 422。"""
+
+    warehouse_name: str = ""
+    sku_code: str = ""
+    qty: int = 0
+
+
+class OpeningImportRequest(BaseModel):
+    import_key: str = Field(min_length=1, max_length=128)
+    rows: list[OpeningImportRow] = Field(min_length=1, max_length=1000)
+
+
+class OpeningImportFailure(BaseModel):
+    row: int
+    warehouse_name: str
+    sku_code: str
+    reason: str
+
+
+class OpeningImportResponse(BaseModel):
+    import_id: str
+    import_key: str
+    total: int
+    succeeded: int
+    failed: int
+    failures: list[OpeningImportFailure]
+
+
+class InventoryWarningResponse(BaseModel):
+    warehouse_id: UUID
+    sku_id: UUID
+    on_hand: int
+    available: int
+    safety_stock: int
+    warning_type: Literal["safety_stock", "out_of_stock"]
+
+
+class ReconciliationItemInput(BaseModel):
+    sku_id: UUID
+    platform_qty: int = Field(ge=0)
+
+
+class ReconciliationCreate(BaseModel):
+    warehouse_id: UUID
+    items: list[ReconciliationItemInput] = Field(min_length=1, max_length=1000)
+
+
+class ReconciliationItemResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    sku_id: UUID
+    local_qty: int
+    platform_qty: int
+    diff_qty: int
+    status: str
+
+
+class ReconciliationResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    warehouse_id: UUID
+    source: str
+    status: str
+    total: int
+    mismatched: int
+
+
+class ReconciliationDetailResponse(ReconciliationResponse):
+    items: list[ReconciliationItemResponse]
+
+
+class ReconciliationListResponse(BaseModel):
+    items: list[ReconciliationResponse]
+    total: int
+    page: int
+    page_size: int
