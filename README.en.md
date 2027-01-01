@@ -25,7 +25,7 @@
 
 > 💡 **In one sentence**: listing-manage-system puts the whole cross-border e-commerce operating loop — product development → product master data → sourcing & inventory → logistics → listing → platform accounts → orders → after-sales → finance → ads → AI center — into one multi-tenant SaaS system. It connects Amazon / eBay / TikTok Shop / Temu in a unified way, and each company's custom needs plug into versioned extension points instead of forking the core code.
 
-> 🚧 **Status**: **M0 engineering foundation and M1 products & platform accounts are complete** — M0 multi-tenant RLS, tenant / login / RBAC / audit, outbox event pipeline, plugin-runner hello-world, observability, deployment scaffolding and CI gates are in place; M1 adds the product service (development projects/tasks/samples → SPU/SKU, categories, channel mappings), the platform service (accounts / shops / encrypted credentials / authorization & auto-refresh with Amazon, eBay, TikTok Shop and Temu OAuth adapters), shared auth (`lms_shared.auth`), gateway prefix routing and 6-service migration/deployment wiring (243 Python tests + 17 frontend tests, Python coverage 94.74%). Further milestones M2–M8 proceed toward V1 with all 12 modules + multi-tenancy + plugin mechanism.
+> 🚧 **Status**: **M0 engineering foundation and M1 products & platform accounts and M2 supply chain are complete** — M0 multi-tenant RLS, tenant / login / RBAC / audit, outbox event pipeline, plugin-runner hello-world, observability, deployment scaffolding and CI gates are in place; M1 adds the product service (development projects/tasks/samples → SPU/SKU, categories, channel mappings), the platform service (accounts / shops / encrypted credentials / authorization & auto-refresh with Amazon, eBay, TikTok Shop and Temu OAuth adapters), shared auth (`lms_shared.auth`), gateway prefix routing and 6-service migration/deployment wiring; M2 adds supply (suppliers & sourcing offers, purchase orders with approval / receiving / returns, warehouses & inventory balances, append-only inventory ledger, manual adjustments, transfers & stock counts, warnings & platform inventory reconciliation, opening stock import, logistics channels / shipment packing / tracking), `lms_shared.relay` and `require_internal_token`, product i18n pricing / opening import-export and `/internal/skus/resolve`, gateway `SUPPLY_URL` routing and 7-service migration/deployment wiring (313 Python tests + 17 frontend tests, Python coverage 96.15%). Further milestones M3–M8 proceed toward V1 with all 12 modules + multi-tenancy + plugin mechanism.
 
 ---
 
@@ -123,7 +123,7 @@ listing-manage-system is a **multi-tenant SaaS product management system** for s
 | plugin-sdk + plugin-runner | `PluginManifest`, versioned extension points, hello-world plugin; handler allowlist, minimal env, timeout kills the process group |
 | Observability | `X-Trace-Id` / W3C `traceparent` propagation, Prometheus `/metrics`, structured logging |
 | Deployment scaffolding | `infra/`: docker compose (PostgreSQL 16 / Redis 7 / RabbitMQ / nginx + 4 app services), Dockerfiles, `migrate.sh`, `init.sql` |
-| Quality gates | pytest coverage ≥ 80% blocking (currently **94.74%**), vitest v8 threshold 80% (currently **100%**), ruff, mypy strict, CI |
+| Quality gates | pytest coverage ≥ 80% blocking (currently **96.15%**), vitest v8 threshold 80% (currently **100%**), ruff, mypy strict, CI |
 | Web | `apps/web`: Vue 3 + TypeScript + Vite + Pinia + Vue Router + Element Plus + Axios; login page + auth flow |
 
 ---
@@ -157,7 +157,7 @@ cd listing-manage-system
 uv sync --all-packages
 uv run ruff check .
 uv run mypy packages services
-uv run pytest                  # 243 passed · 94.74% coverage (fails below 80%)
+uv run pytest                  # 313 passed · 96.15% coverage (fails below 80%)
 
 # Frontend
 pnpm install --frozen-lockfile
@@ -168,9 +168,9 @@ pnpm --filter web dev          # http://localhost:5173
 **Docker Compose full-stack scaffolding** (local debugging only, not production)
 
 ```bash
-cp infra/env.example infra/.env           # set POSTGRES_PASSWORD / RABBITMQ_PASSWORD / JWT_SECRET / CREDENTIAL_ENCRYPTION_KEY
+cp infra/env.example infra/.env           # set POSTGRES_PASSWORD / RABBITMQ_PASSWORD / JWT_SECRET / CREDENTIAL_ENCRYPTION_KEY / INTERNAL_API_TOKEN
 docker compose -f infra/docker-compose.yml up -d --build
-POSTGRES_PASSWORD=<your-password> bash infra/migrate.sh   # migrate shared / identity / worker / plugin-runner / product / platform
+POSTGRES_PASSWORD=<your-password> bash infra/migrate.sh   # migrate shared / identity / worker / plugin-runner / product / platform / supply
 ```
 
 > See the header comment of [`infra/docker-compose.yml`](infra/docker-compose.yml) for details (required env vars, the restricted `app_user` role, platform-admin bootstrap).
@@ -197,6 +197,7 @@ POSTGRES_PASSWORD=<your-password> bash infra/migrate.sh   # migrate shared / ide
 │   ├── gateway                # Edge: JWT auth, tenant context, routing, rate limiting
 │   ├── identity               # Tenants, users, RBAC, audit
 │   ├── product                # Product domain: development projects/tasks/samples, categories, SPU/SKU, channel mappings
+│   ├── supply                 # Supply chain domain: sourcing, inventory ledger, transfers & counts, opening import, shipments
 │   ├── platform               # Platform account domain: accounts, shops, authorization, credentials, 4 OAuth adapters
 │   ├── worker                 # Event consumption, retry, dead-letter
 │   └── plugin-runner          # Out-of-process plugin runtime
@@ -218,7 +219,7 @@ POSTGRES_PASSWORD=<your-password> bash infra/migrate.sh   # migrate shared / ide
 |---|---|---|
 | **M0 Engineering foundation** | monorepo, CI/CD, gateway, identity, shared kernel, outbox/events, plugin-runner skeleton + plugin SDK, observability, deployment scaffolding | ✅ Done |
 | **M1 Products & platform accounts** | product (development + product management), platform (accounts / shops / authorization / adapters + 4 marketplace connectors) | ✅ Done |
-| **M2 Supply chain** | supply: sourcing + inventory + logistics | ⏳ Planned |
+| **M2 Supply chain** | supply: sourcing + inventory + logistics | ✅ Done |
 | **M3 Listing** | listing: templates, bulk listing, status sync, retries | ⏳ Planned |
 | **M4 Orders & after-sales** | trade: order sync, shipping, after-sales | ⏳ Planned |
 | **M5 Finance & ads** | finance, ads | ⏳ Planned |
@@ -237,6 +238,7 @@ POSTGRES_PASSWORD=<your-password> bash infra/migrate.sh   # migrate shared / ide
 | [Prototype (中文)](docs/superpowers/specs/2026-12-31-prototype.md) | Information architecture, page list, key flows (+ [clickable HTML prototype](docs/superpowers/prototypes/index.html)) |
 | [M0 implementation plan (中文)](docs/superpowers/plans/2026-12-31-m0-engineering-foundation.md) | The 13 tasks of M0 and their verification criteria |
 | [M1 implementation plan (中文)](docs/superpowers/plans/2027-01-01-m1-products-and-platform-accounts.md) | The 14 tasks of M1 (products and platform accounts) and their verification criteria |
+| [M2 implementation plan (中文)](docs/superpowers/plans/2027-01-01-m2-supply.md) | The 13 tasks of M2 (supply chain) and their verification criteria |
 | [Engineering standards (中文)](docs/standards/README.md) | Coding, testing, git, API, architecture, docs and workflow rules |
 | [Docs index (中文)](docs/README.md) | Full documentation map |
 

@@ -25,7 +25,7 @@
 
 > 💡 **一句话介绍**：listing-manage-system 把跨境电商「产品开发 → 商品管理 → 采购货源 → 库存 → 供应链物流 → 刊登 → 平台账号 → 订单 → 售后 → 财务 → 广告 → AI 中心」的完整经营链路装进一套多租户 SaaS 系统：Amazon / eBay / TikTok Shop / Temu 多平台统一接入，每家公司的定制需求以**插件**方式挂到核心流程的扩展点，而不是改核心代码。
 
-> 🚧 **当前进度**：**M0 工程底座与 M1 商品与平台账号已完成** —— M0 多租户 RLS、租户 / 登录 / RBAC / 审计、outbox 事件链路、插件运行时 hello-world、可观测性、部署脚手架与 CI 门禁全部落地；M1 新增 product（开发项目/任务/样品 → SPU/SKU、类目、渠道映射）与 platform（平台账号 / 店铺 / 加密凭证 / 授权与自动刷新 + Amazon、eBay、TikTok Shop、Temu 4 平台 OAuth 适配器）、共享鉴权 `lms_shared.auth`、gateway 前缀路由与 6 服务迁移部署集成（243 个 Python 测试 + 17 个前端测试，Python 覆盖率 94.74%）。后续按 M2–M8 里程碑推进，目标 V1 全量交付 12 个业务模块 + 多租户 + 插件机制。
+> 🚧 **当前进度**：**M0 工程底座、M1 商品与平台账号与 M2 供应链已完成** —— M0 多租户 RLS、租户 / 登录 / RBAC / 审计、outbox 事件链路、插件运行时 hello-world、可观测性、部署脚手架与 CI 门禁全部落地；M1 新增 product（开发项目/任务/样品 → SPU/SKU、类目、渠道映射）与 platform（平台账号 / 店铺 / 加密凭证 / 授权与自动刷新 + Amazon、eBay、TikTok Shop、Temu 4 平台 OAuth 适配器）、共享鉴权 `lms_shared.auth`、gateway 前缀路由与 6 服务迁移部署集成；M2 新增 supply（供应商与货源报价、采购单及审批 / 收货 / 退货、仓库与库存余额、append-only 库存账本、手工调整、调拨与盘点、预警与平台库存对账、期初库存导入、物流渠道 / 发货计划 / 装箱 / 货件与物流单轨迹）、`lms_shared.relay` 与 `require_internal_token`、product 多语言价格与期初导入导出及 `/internal/skus/resolve` 内部接口、gateway `SUPPLY_URL` 路由与 7 服务迁移部署集成（313 个 Python 测试 + 17 个前端测试，Python 覆盖率 96.15%）。后续按 M3–M8 里程碑推进，目标 V1 全量交付 12 个业务模块 + 多租户 + 插件机制。
 
 ---
 
@@ -128,7 +128,7 @@ listing-manage-system 是一套**对外提供的多租户 SaaS 跨境商品管�
 | plugin-sdk + plugin-runner | `PluginManifest`、版本化扩展点、hello-world 插件；子进程 handler allowlist、最小环境变量、超时中止进程组 |
 | 可观测性 | `X-Trace-Id` / W3C `traceparent` 透传、Prometheus `/metrics`、结构化日志 |
 | 部署脚手架 | `infra/`：docker compose（PostgreSQL 16 / Redis 7 / RabbitMQ / nginx + 4 个应用服务）、Dockerfile、`migrate.sh`、`init.sql` |
-| 质量门禁 | pytest 覆盖率 ≥ 80% 阻断（当前 **94.74%**）、vitest v8 阈值 80%（当前 **100%**）、ruff、mypy strict、CI |
+| 质量门禁 | pytest 覆盖率 ≥ 80% 阻断（当前 **96.15%**）、vitest v8 阈值 80%（当前 **100%**）、ruff、mypy strict、CI |
 | 前端 | `apps/web`：Vue 3 + TypeScript + Vite + Pinia + Vue Router + Element Plus + Axios，登录页 + 鉴权流程 |
 
 ---
@@ -162,7 +162,7 @@ cd listing-manage-system
 uv sync --all-packages
 uv run ruff check .
 uv run mypy packages services
-uv run pytest                  # 243 passed · 覆盖率 94.74%（< 80% 失败）
+uv run pytest                  # 313 passed · 覆盖率 96.15%（< 80% 失败）
 
 # 前端
 pnpm install --frozen-lockfile
@@ -173,9 +173,9 @@ pnpm --filter web dev          # 本地开发 http://localhost:5173
 **Docker Compose 全栈脚手架**（本地调试用，非生产）
 
 ```bash
-cp infra/env.example infra/.env           # 填写 POSTGRES_PASSWORD / RABBITMQ_PASSWORD / JWT_SECRET / CREDENTIAL_ENCRYPTION_KEY
+cp infra/env.example infra/.env           # 填写 POSTGRES_PASSWORD / RABBITMQ_PASSWORD / JWT_SECRET / CREDENTIAL_ENCRYPTION_KEY / INTERNAL_API_TOKEN
 docker compose -f infra/docker-compose.yml up -d --build
-POSTGRES_PASSWORD=<你设置的口令> bash infra/migrate.sh   # 依次迁移 shared / identity / worker / plugin-runner / product / platform
+POSTGRES_PASSWORD=<你设置的口令> bash infra/migrate.sh   # 依次迁移 shared / identity / worker / plugin-runner / product / platform / supply
 ```
 
 > 详细说明（必填环境变量、app_user 受限角色、平台管理员创建命令）见 [`infra/docker-compose.yml`](infra/docker-compose.yml) 头部注释。
@@ -202,6 +202,7 @@ POSTGRES_PASSWORD=<你设置的口令> bash infra/migrate.sh   # 依次迁移 sh
 │   ├── gateway                # 统一入口：JWT 鉴权、租户上下文、路由、限流
 │   ├── identity               # 租户、用户、RBAC、审计
 │   ├── product                # 商品域：开发项目/任务/样品、类目、SPU/SKU、渠道映射
+│   ├── supply                 # 供应链域：采购货源、库存账本、调拨盘点、期初导入与对账、物流单
 │   ├── platform               # 平台账号域：平台账号、店铺、授权、凭证与 4 平台 OAuth 适配器
 │   ├── worker                 # 事件消费、重试、死信
 │   └── plugin-runner          # 插件运行时（进程外）
@@ -223,7 +224,7 @@ POSTGRES_PASSWORD=<你设置的口令> bash infra/migrate.sh   # 依次迁移 sh
 |---|---|---|
 | **M0 工程底座** | monorepo、CI/CD、gateway、identity、shared kernel、outbox/事件、plugin-runner 骨架 + plugin SDK、可观测性、部署脚手架 | ✅ 已完成 |
 | **M1 商品与平台账号** | product（产品开发 + 商品管理）、platform（账号 / 店铺 / 授权 / 适配器 + 4 平台连接器） | ✅ 已完成 |
-| **M2 供应链** | supply：采购货源 + 库存 + 供应链物流 | ⏳ 计划中 |
+| **M2 供应链** | supply：采购货源 + 库存 + 供应链物流 | ✅ 已完成 |
 | **M3 刊登** | listing：模板、批量刊登、状态同步、重试 | ⏳ 计划中 |
 | **M4 订单与售后** | trade：订单同步、发货、售后 | ⏳ 计划中 |
 | **M5 财务与广告** | finance、ads | ⏳ 计划中 |
@@ -242,6 +243,7 @@ POSTGRES_PASSWORD=<你设置的口令> bash infra/migrate.sh   # 依次迁移 sh
 | [原型设计](docs/superpowers/specs/2026-12-31-prototype.md) | 信息架构、页面清单、核心流程（附带 [可点击 HTML 原型](docs/superpowers/prototypes/index.html)） |
 | [M0 实施计划](docs/superpowers/plans/2026-12-31-m0-engineering-foundation.md) | M0 工程底座的 13 个 Task 与验证标准 |
 | [M1 实施计划](docs/superpowers/plans/2027-01-01-m1-products-and-platform-accounts.md) | M1 商品与平台账号的 14 个 Task 与验证标准 |
+| [M2 实施计划](docs/superpowers/plans/2027-01-01-m2-supply.md) | M2 供应链的 13 个 Task 与验证标准 |
 | [工程规范](docs/standards/README.md) | 编码、测试、Git、API、架构、文档、工作流规范 |
 | [文档索引](docs/README.md) | 全部文档目录 |
 

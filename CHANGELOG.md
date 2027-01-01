@@ -2,6 +2,18 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
+## [0.3.0] - 2027-01-01
+
+M2 供应链（V1 的第三个里程碑）。
+
+### Added
+
+- **supply 服务（`services/supply`，包 `lms_supply`）**：供应商档案（资质 / 评级）与货源报价（MOQ / 交期 / 价格币种）、采购单（审批记录、创建 / 审批 / 下单 / 跟单、收货与退货同事务写入库存余额与 append-only 库存账本）、仓库、多维度库存余额、`inventory_ledger` append-only 账本（对 `app_user` 仅授权 SELECT / INSERT，REVOKE UPDATE / DELETE）、手工库存调整、调拨、盘点、安全库存 / 断货预警、平台库存对账、期初库存导入（条数对账、失败行可见、`import_key` 幂等）、物流渠道 / 货代、发货计划 / 装箱 / 货件、物流单与轨迹、物流费用（cost / currency）；库存变动事件经 `shared.outbox` 异步发布（`inventory.balance.changed`）；PostgreSQL RLS（schema `supply`，迁移 `0001_supply_init`）；identity 补齐 supply 权限码（迁移 `0003_supply_permissions`）
+- **product 扩展**：多语言（`i18n`）与价格 / 币种字段、商品期初导入导出（`import_key` 幂等、条数对账、失败行可见）；新增内部接口 `POST /internal/skus/resolve`（`X-Internal-Token` 校验），供 supply 跨服务解析 SKU
+- **共享能力 `lms_shared`**：outbox 事件中继 `lms_shared.relay` 与内部接口鉴权依赖 `require_internal_token`（读取 `BaseServiceSettings.internal_api_token`）
+- **gateway 与部署集成**：gateway 新增 `supply_url` 与 `SUPPLY_PREFIXES` 路由（供应商、货源报价、采购单 / 退货、仓库、库存余额 / 流水 / 调整 / 预警 / 对账 / 期初导入、调拨、盘点、物流渠道、物流单）；supply Dockerfile，docker compose 新增内部服务 `supply`（不发布 ports）与 `product` / `supply` 的 `INTERNAL_API_TOKEN` 必填配置、gateway `SUPPLY_URL` 与 `supply` 依赖，`migrate.sh` 扩展为 7 个迁移顺序执行（末尾追加 supply），`env.example` 增加 `INTERNAL_API_TOKEN`，契约测试覆盖 7 服务迁移与 `supply.inventory_ledger` 不可 UPDATE / DELETE 的授权断言
+- **文档**：M2 需求、M2 设计细化、M2 实施计划、README / CHANGELOG / 设计文档变更记录同步
+
 ## [0.2.0] - 2027-01-01
 
 M1 商品与平台账号（V1 的第二个里程碑）。
